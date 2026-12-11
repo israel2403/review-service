@@ -121,7 +121,7 @@ class ReviewApiIT {
         expectError(request("GET", url, contributorToken), ErrorCode.INSUFFICIENT_ROLE)
         expectError(request("GET", malformed, specialist), ErrorCode.RESOURCE_NOT_FOUND)
         expectError(request("GET", "/api/v1/review-items/$deleted", specialist), ErrorCode.RESOURCE_NOT_FOUND)
-        assertEquals(200, request("GET", "/actuator/health/liveness", null).statusCode())
+        assertEquals(200, request("GET", "/actuator/health/liveness", null, accept = "*/*").statusCode())
 
         val contributors = request("GET", "/api/v1/contributors?filter%5Bq%5D=ana", specialist).data().jsonArray
         val contributorAttrs = contributors.single().jsonObject.getValue("attributes").jsonObject
@@ -170,7 +170,7 @@ class ReviewApiIT {
             val found = request("GET", "/api/v1/review-items?filter%5Bq%5D=$value" +
                 "&filter%5Bcategory%5D=naturaleza&filter%5Bkind%5D=WORD&filter%5Bcontributor%5D=$contributor" +
                 "&filter%5Bresult%5D=PENDING,IN_REVIEW&sort=submittedAt", specialist).data().jsonArray
-            assertTrue(found.any { it.jsonObject.text("id") == receiving.toString() })
+            assertTrue(found.any { it.jsonObject.text("id") == receiving.toString() }, "DBG $value ${found.size}")
             if (value == "ana") assertEquals(listOf(older, receiving).map(UUID::toString),
                 found.map { it.jsonObject.text("id") })
             else assertEquals(1, found.size)
@@ -219,8 +219,10 @@ class ReviewApiIT {
         request("POST", "$take/correction-request", token,
             """{"data":{"type":"correction-requests","attributes":$attrs},"meta":{"version":$version}}""")
 
-    private fun request(method: String, path: String, token: String?, body: String? = null): HttpResponse<String> {
-        val builder = HttpRequest.newBuilder(URI("http://localhost:$port$path")).header("Accept", JSON_API_MEDIA_TYPE)
+    private fun request(
+        method: String, path: String, token: String?, body: String? = null, accept: String = JSON_API_MEDIA_TYPE,
+    ): HttpResponse<String> {
+        val builder = HttpRequest.newBuilder(URI("http://localhost:$port$path")).header("Accept", accept)
         token?.let { builder.header("Authorization", "Bearer $it") }
         body?.let { builder.header("Content-Type", JSON_API_MEDIA_TYPE) }
         return HttpClient.newHttpClient().use {

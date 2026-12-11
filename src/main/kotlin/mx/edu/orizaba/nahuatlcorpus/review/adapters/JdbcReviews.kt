@@ -31,7 +31,7 @@ class JdbcReviews(private val db: JdbcClient) : ReviewRepository {
         val countColumns = ReviewResult.entries.joinToString(", ") {
             "count(*) FILTER (WHERE $RESULT = '${it.name}') AS ${it.name.lowercase()}"
         }
-        val search = if (query == null) "" else " AND ${contains("u.name")}"
+        val search = if (query == null) "" else " AND ${matchesText("u.name")}"
         val sql = db.sql("""
             SELECT u.id, u.name, array_agg(DISTINCT c.variant_code ORDER BY c.variant_code) AS variants,
                    max(GREATEST(c.created_at, c.submitted_at, (
@@ -52,7 +52,7 @@ class JdbcReviews(private val db: JdbcClient) : ReviewRepository {
 
     override fun list(filter: ItemFilter): List<ReviewItem> {
         val parameters = linkedMapOf<String, Any>()
-        val clauses = buildList {
+        val clauses = buildList<String> {
             add(VISIBLE)
             filter.contributor?.let { add("c.contributor_id = :owner"); parameters["owner"] = it }
             filter.category?.let { add("c.category_code = :category"); parameters["category"] = it }
@@ -62,7 +62,7 @@ class JdbcReviews(private val db: JdbcClient) : ReviewRepository {
                 parameters["results"] = filter.results.map { it.name }
             }
             filter.query?.let {
-                add(contains("concat_ws(' ', c.nahuatl_text, c.spanish_text, ${code("c.public_code")}, u.name)"))
+                add(matchesText("concat_ws(' ', c.nahuatl_text, c.spanish_text, ${code("c.public_code")}, u.name)"))
                 parameters["query"] = it
             }
         }
@@ -222,7 +222,7 @@ class JdbcReviews(private val db: JdbcClient) : ReviewRepository {
         """
 
         fun fold(expression: String) = """regexp_replace(lower(normalize($expression, NFD)), U&'[\0300-\036f]', '', 'g')"""
-        fun contains(expression: String) = "strpos(${fold(expression)}, ${fold("CAST(:query AS text)")}) > 0"
+        fun matchesText(expression: String) = "strpos(${fold(expression)}, ${fold("CAST(:query AS text)")}) > 0"
         fun code(expression: String) = "'REG-' || lpad($expression::text, greatest(6, length($expression::text)), '0')"
     }
 }

@@ -68,6 +68,11 @@ class ErrorAdvice {
     }
 
     @ExceptionHandler(Exception::class)
-    fun unexpected(response: jakarta.servlet.http.HttpServletResponse) =
-        application(ApiError(listOf(Problem(ErrorCode.INTERNAL_ERROR))), response)
+    fun unexpected(error: Exception, response: jakarta.servlet.http.HttpServletResponse): ResponseEntity<String> {
+        // Type and origin only: messages may carry request data.
+        unexpectedLog.error("Unexpected {} at {}", error.javaClass.name, error.stackTrace.firstOrNull())
+        return application(ApiError(listOf(Problem(ErrorCode.INTERNAL_ERROR))), response)
+    }
+
+    private val unexpectedLog = LoggerFactory.getLogger(ApiErrors::class.java)
 }
