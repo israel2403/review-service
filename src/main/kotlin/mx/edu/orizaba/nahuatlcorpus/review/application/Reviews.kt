@@ -1,0 +1,96 @@
+package mx.edu.orizaba.nahuatlcorpus.review.application
+
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import java.util.UUID
+import mx.edu.orizaba.nahuatlcorpus.review.domain.*
+import mx.edu.orizaba.nahuatlcorpus.review.ports.ReviewRepository
+import mx.edu.orizaba.nahuatlcorpus.review.ports.Transactions
+import mx.edu.orizaba.nahuatlcorpus.shared.domain.ContributionKind
+import mx.edu.orizaba.nahuatlcorpus.shared.domain.REQUIRED_TAKES
+import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.ErrorCode
+import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.Outcome
+
+class Reviews(
+    private val repo: ReviewRepository,
+    private val transactions: Transactions,
+    private val clock: Clock,
+    private val zone: ZoneId,
+) {
+    fun contributors(query: String?) = repo.contributors(query)
+    fun list(filter: ItemFilter) = transactions.read { repo.list(filter) }
+    fun detail(id: UUID): ReviewOutcome<ReviewItem> = transactions.read {
+        repo.find(id)?.let { Outcome.Success(it) } ?: failure(ErrorCode.RESOURCE_NOT_FOUND)
+    }
+
+    fun verdict(
+        id: UUID, number: Int, specialist: Specialist, version: Int,
+        verdict: Verdict, category: ReasonCategory?, reason: String?,
+    ): ReviewOutcome<ReviewItem> {
+        if (verdict == Verdict.INCORRECT && category == null) {
+            return failure(ErrorCode.REQUIRED_FIELD, "/data/attributes/reasonCategory")
+        }
+        if (reason.lengthExceeded()) return failure(ErrorCode.INVALID_VALUE, "/data/attributes/reason")
+        return mutate(id, number, specialist, version) { take, now ->
+            if (take.decision != null) return@mutate failure(ErrorCode.TAKE_ALREADY_REVIEWED)
+            val incorrect = verdict == Verdict.INCORRECT
+            val decision = Decision(verdict, category.takeIf { incorrect },
+                reason?.trim()?.takeIf { incorrect && it.isNotEmpty() }, specialist, now)
+            repo.recordVerdict(id, number, decision)
+            Outcome.Success(take.copy(decision = decision))
+        }
+    }
+
+    fun correct(
+        id: UUID, number: Int, specialist: Specialist, version: Int, checks: List<CorrectionCheck>, observations: String?,
+    ): ReviewOutcome<ReviewItem> {
+        val notes = observations?.trim()?.takeIf { it.isNotEmpty() }
+        if (observations.lengthExceeded()) return failure(ErrorCode.INVALID_VALUE, "/data/attributes/observations")
+        if (checks.isEmpty() && notes == null) return failure(ErrorCode.REQUIRED_FIELD, "/data/attributes")
+        return mutate(id, number, specialist, version) { take, now ->
+            if (take.decision?.verdict != Verdict.INCORRECT || take.correction != null) {
+                return@mutate failure(ErrorCode.CORRECTION_NEEDS_INCORRECT_TAKE)
+            }
+            val correction = Correction(checks.distinct(), notes, specialist, now)
+            repo.recordCorrection(id, number, correction)
+            Outcome.Success(take.copy(correction = correction))
+        }
+    }
+
+    private fun mutate(
+        id: UUID, number: Int, specialist: Specialist, version: Int,
+        change: (ReviewedTake, Instant) -> ReviewOutcome<ReviewedTake>,
+    ): ReviewOutcome<ReviewItem> = transactions.run {
+        val item = repo.find(id, lock = true) ?: return@run failure(ErrorCode.RESOURCE_NOT_FOUND)
+        val take = item.takes.firstOrNull { it.take.number == number } ?: return@run failure(ErrorCode.RESOURCE_NOT_FOUND)
+        if (item.contribution.contributorId == specialist.id) return@run failure(ErrorCode.SELF_REVIEW_FORBIDDEN)
+        if (item.contribution.sentState == SentState.NOT_SENT) return@run failure(ErrorCode.CONTRIBUTION_NOT_SENT)
+        if (item.contribution.version != version) return@run failure(ErrorCode.VERSION_CONFLICT, "/meta/version")
+
+        val now = clock.instant().truncatedTo(ChronoUnit.MICROS)
+        val updated = when (val result = change(take, now)) {
+            is Outcome.Success -> result.value
+            is Outcome.Failure -> return@run result
+        }
+        val takes = item.takes.map { if (it.take.number == number) updated else it }
+        val summary = Summary.calculate(item.contribution.sentState, takes, item.summary).let {
+            if (it.reviewedTakes == REQUIRED_TAKES && it.completedAt == null) {
+                it.copy(completedAt = now, completedBy = specialist.id)
+            } else it
+        }
+        repo.updateSummary(id, summary)
+        Outcome.Success(ReviewItem(item.contribution.copy(version = version + 1), summary, takes))
+    }
+
+    fun stats(specialist: UUID): Stats = transactions.read {
+        val date = LocalDate.now(clock.withZone(zone))
+        val progress = repo.goalProgress(specialist, date.atStartOfDay(zone).toInstant(), date.plusDays(1).atStartOfDay(zone).toInstant())
+        Stats(date.toString(), progress.getValue(ContributionKind.WORD), progress.getValue(ContributionKind.PHRASE),
+            repo.counts(), repo.recent())
+    }
+
+    private fun String?.lengthExceeded(): Boolean = this != null && codePointCount(0, length) > 600
+}

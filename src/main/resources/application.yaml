@@ -1,0 +1,33 @@
+spring:
+  application:
+    name: review-service
+  datasource:
+    url: ${SPRING_DATASOURCE_URL}
+    username: ${SPRING_DATASOURCE_USERNAME}
+    password: ${SPRING_DATASOURCE_PASSWORD}
+  flyway:
+    schemas: review_service
+    default-schema: review_service
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${IDENTITY_JWKS_URI:http://identity-service.identity-staging.svc.cluster.local:8080/oauth2/jwks}
+          audiences: nahuatl-corpus
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+server:
+  port: 8080
+review:
+  feed:
+    url: ${RECORDING_FEED_URL:http://recording-service.recording-staging.svc.cluster.local:8080}
+    token: ${RECORDING_FEED_TOKEN:}
+    poll-interval: 2s
+  time-zone: America/Mexico_City
