@@ -170,7 +170,7 @@ class ReviewApiIT {
             val found = request("GET", "/api/v1/review-items?filter%5Bq%5D=$value" +
                 "&filter%5Bcategory%5D=naturaleza&filter%5Bkind%5D=WORD&filter%5Bcontributor%5D=$contributor" +
                 "&filter%5Bresult%5D=PENDING,IN_REVIEW&sort=submittedAt", specialist).data().jsonArray
-            assertTrue(found.any { it.jsonObject.text("id") == receiving.toString() }, "DBG $value ${found.size}")
+            assertTrue(found.any { it.jsonObject.text("id") == receiving.toString() }, "search by $value")
             if (value == "ana") assertEquals(listOf(older, receiving).map(UUID::toString),
                 found.map { it.jsonObject.text("id") })
             else assertEquals(1, found.size)
