@@ -27,8 +27,11 @@ class ReviewController(private val reviews: Reviews, private val poller: FeedPol
     fun list(request: HttpServletRequest): ResponseEntity<String> {
         request.accepts()
         val filter = request.itemFilter()
+        val page = request.pageRequest()
         poller.catchUpIfStale()
-        return json(reviews.list(filter).map { it.resource() }.document())
+        if (page == null) return json(reviews.list(filter).map { it.resource() }.document())
+        val result = reviews.page(filter, page)
+        return json(result.items.map { it.resource() }.document().copy(meta = result.meta()))
     }
 
     @GetMapping("/api/v1/review-items/{id}")

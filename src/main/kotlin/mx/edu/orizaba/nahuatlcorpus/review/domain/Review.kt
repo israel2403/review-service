@@ -134,6 +134,15 @@ data class ItemFilter(
     val sort: ItemSort = ItemSort.CREATED,
 )
 
+/** One page of a list: [number] starts at 1. */
+data class PageRequest(val number: Int, val size: Int) {
+    val offset: Long get() = (number - 1).toLong() * size
+}
+
+data class ItemPage(val items: List<ReviewItem>, val total: Long, val request: PageRequest) {
+    val totalPages: Long get() = (total + request.size - 1) / request.size
+}
+
 data class Problem(val code: ErrorCode, val source: ErrorSource? = null, val meta: JsonObject? = null)
 typealias ReviewOutcome<T> = Outcome<T, List<Problem>>
 

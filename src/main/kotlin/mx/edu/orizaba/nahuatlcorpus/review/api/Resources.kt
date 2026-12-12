@@ -112,5 +112,13 @@ private fun GoalProgress.json() = buildJsonObject {
 }
 
 internal fun ResourceObject<JsonObject>.document() = JsonApiDocument(data = JsonApiJson.encodeToJsonElement(this))
+internal fun ItemPage.meta() = buildJsonObject {
+    put("page", buildJsonObject {
+        put("number", request.number)
+        put("size", request.size)
+        put("total", total)
+        put("totalPages", totalPages)
+    })
+}
 internal fun List<ResourceObject<JsonObject>>.document() = JsonApiDocument(data = JsonApiJson.encodeToJsonElement(this))
 private fun Long.formatted() = String.format(Locale.ROOT, "REG-%06d", this)

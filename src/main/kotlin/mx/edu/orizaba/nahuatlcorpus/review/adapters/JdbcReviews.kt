@@ -51,33 +51,52 @@ class JdbcReviews(private val db: JdbcClient) : ReviewRepository {
     }
 
     override fun list(filter: ItemFilter): List<ReviewItem> {
+        val (where, parameters) = filter.where()
+        val items = db.sql("""
+            $ITEM_COLUMNS $RECORDS WHERE $where
+            ORDER BY ${filter.order()} LIMIT 500
+        """).params(parameters).query { row, _ -> row.item() }.list()
+        return withTakes(items)
+    }
+
+    override fun page(filter: ItemFilter, page: PageRequest): ItemPage {
+        val (where, parameters) = filter.where()
+        val total = db.sql("SELECT count(*) $RECORDS WHERE $where")
+            .params(parameters).query(Long::class.java).single()
+        val items = if (page.offset >= total) emptyList() else db.sql("""
+            $ITEM_COLUMNS $RECORDS WHERE $where
+            ORDER BY ${filter.order()} LIMIT :limit OFFSET :offset
+        """).params(parameters).param("limit", page.size).param("offset", page.offset)
+            .query { row, _ -> row.item() }.list()
+        return ItemPage(withTakes(items), total, page)
+    }
+
+    private fun ItemFilter.where(): Pair<String, Map<String, Any>> {
         val parameters = linkedMapOf<String, Any>()
         val clauses = buildList<String> {
             add(VISIBLE)
-            filter.contributor?.let { add("c.contributor_id = :owner"); parameters["owner"] = it }
-            filter.category?.let { add("c.category_code = :category"); parameters["category"] = it }
-            filter.kind?.let { add("c.kind = :kind"); parameters["kind"] = it.name }
-            if (filter.results.isNotEmpty()) {
+            contributor?.let { add("c.contributor_id = :owner"); parameters["owner"] = it }
+            category?.let { add("c.category_code = :category"); parameters["category"] = it }
+            kind?.let { add("c.kind = :kind"); parameters["kind"] = it.name }
+            if (results.isNotEmpty()) {
                 add("$RESULT IN (:results)")
-                parameters["results"] = filter.results.map { it.name }
+                parameters["results"] = results.map { it.name }
             }
-            filter.query?.let {
+            query?.let {
                 add(matchesText("concat_ws(' ', c.nahuatl_text, c.spanish_text, ${code("c.public_code")}, u.name)"))
                 parameters["query"] = it
             }
         }
-        val order = when (filter.sort) {
-            ItemSort.CREATED -> "c.created_at ASC"
-            ItemSort.SUBMITTED -> "c.submitted_at ASC NULLS LAST"
-            ItemSort.SUBMITTED_DESC -> "c.submitted_at DESC NULLS LAST"
-            ItemSort.COMPLETED_DESC -> "r.completed_at DESC NULLS LAST"
-        }
-        val items = db.sql("""
-            $ITEM_COLUMNS $RECORDS WHERE ${clauses.joinToString(" AND ")}
-            ORDER BY $order, c.public_code, c.id LIMIT 500
-        """).params(parameters).query { row, _ -> row.item() }.list()
-        return withTakes(items)
+        return clauses.joinToString(" AND ") to parameters
     }
+
+    /** Ends with unique columns so pages never overlap or skip rows. */
+    private fun ItemFilter.order(): String = when (sort) {
+        ItemSort.CREATED -> "c.created_at ASC"
+        ItemSort.SUBMITTED -> "c.submitted_at ASC NULLS LAST"
+        ItemSort.SUBMITTED_DESC -> "c.submitted_at DESC NULLS LAST"
+        ItemSort.COMPLETED_DESC -> "r.completed_at DESC NULLS LAST"
+    } + ", c.public_code, c.id"
 
     override fun find(id: UUID, lock: Boolean): ReviewItem? {
         if (lock && db.sql("SELECT c.id FROM review_service.contributions c WHERE $VISIBLE AND c.id = :id FOR UPDATE")

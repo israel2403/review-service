@@ -104,6 +104,7 @@ class ReviewsTest {
         override fun recent() = emptyList<RecentVerdict>()
         override fun counts() = emptyMap<ReviewResult, Long>()
         override fun list(filter: ItemFilter) = listOf(item)
+        override fun page(filter: ItemFilter, page: PageRequest) = ItemPage(listOf(item), 1, page)
         override fun contributors(query: String?) = emptyList<Contributor>()
         override fun goalProgress(specialist: UUID, from: Instant, to: Instant): Map<ContributionKind, GoalProgress> {
             bounds = from to to

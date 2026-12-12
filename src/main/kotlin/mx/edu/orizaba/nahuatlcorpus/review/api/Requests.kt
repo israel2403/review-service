@@ -116,7 +116,8 @@ internal fun HttpServletRequest.mutation(type: String, vararg allowed: String): 
 }
 
 internal fun HttpServletRequest.itemFilter(): ItemFilter {
-    query("filter[contributor]", "filter[category]", "filter[kind]", "filter[result]", "filter[q]", "sort")
+    query("filter[contributor]", "filter[category]", "filter[kind]", "filter[result]", "filter[q]", "sort",
+        "page[number]", "page[size]")
     val owner = getParameter("filter[contributor]")?.let {
         mx.edu.orizaba.nahuatlcorpus.shared.domain.UserId.parse(it).getOrNull()?.value?.let(UUID::fromString)
             ?: badParameter("filter[contributor]")
@@ -139,6 +140,18 @@ internal fun HttpServletRequest.itemFilter(): ItemFilter {
     }
     return ItemFilter(owner, category, kind, results, search(), sort)
 }
+
+/** `page[number]` and `page[size]` together, or neither (the unpaged list). */
+internal fun HttpServletRequest.pageRequest(): PageRequest? {
+    val number = getParameter("page[number]")
+    val size = getParameter("page[size]")
+    if (number == null && size == null) return null
+    val parsedNumber = number?.toIntOrNull()?.takeIf { it >= 1 } ?: badParameter("page[number]")
+    val parsedSize = size?.toIntOrNull()?.takeIf { it in 1..MAX_PAGE_SIZE } ?: badParameter("page[size]")
+    return PageRequest(parsedNumber, parsedSize)
+}
+
+private const val MAX_PAGE_SIZE = 100
 
 internal fun HttpServletRequest.search(): String? = getParameter("filter[q]")?.trim()?.takeIf { it.isNotEmpty() }
     ?.also { if ('\u0000' in it) badParameter("filter[q]") }
