@@ -178,6 +178,29 @@ class ReviewApiIT {
         val sorted = request("GET", "/api/v1/review-items?sort=-submittedAt", specialist).data().jsonArray
         assertEquals(listOf(receiving, older).map(UUID::toString), sorted.map { it.jsonObject.text("id") })
 
+        // Paging returns the same order as the unpaged list, one slice at a time, with the totals in meta.
+        val all = request("GET", "/api/v1/review-items?sort=-submittedAt", specialist).data().jsonArray
+            .map { it.jsonObject.text("id") }
+        val pages = (1..all.size + 1).map { number ->
+            val response = request("GET", "/api/v1/review-items?sort=-submittedAt&page%5Bnumber%5D=$number&page%5Bsize%5D=1", specialist)
+            val meta = Json.parseToJsonElement(response.body()).jsonObject.getValue("meta").jsonObject.getValue("page").jsonObject
+            assertEquals(all.size.toLong(), meta.getValue("total").jsonPrimitive.content.toLong())
+            assertEquals(all.size.toLong(), meta.getValue("totalPages").jsonPrimitive.content.toLong())
+            assertEquals(number.toString(), meta.text("number"))
+            response.data().jsonArray.map { it.jsonObject.text("id") }
+        }
+        assertEquals(all, pages.dropLast(1).flatten())
+        assertTrue(pages.last().isEmpty(), "a page past the last is empty")
+        val mine = request("GET", "/api/v1/review-items?filter%5Bcontributor%5D=$contributor&page%5Bnumber%5D=1&page%5Bsize%5D=5", specialist)
+        val mineMeta = Json.parseToJsonElement(mine.body()).jsonObject.getValue("meta").jsonObject.getValue("page").jsonObject
+        assertEquals(mine.data().jsonArray.size.toLong(), mineMeta.getValue("total").jsonPrimitive.content.toLong())
+        assertTrue(mine.data().jsonArray.all { it.jsonObject.getValue("attributes").jsonObject.text("contributorId") == contributor.toString() })
+        expectError(request("GET", "/api/v1/review-items?page%5Bnumber%5D=0&page%5Bsize%5D=5", specialist), ErrorCode.INVALID_VALUE)
+        expectError(request("GET", "/api/v1/review-items?page%5Bnumber%5D=1&page%5Bsize%5D=101", specialist), ErrorCode.INVALID_VALUE)
+        expectError(request("GET", "/api/v1/review-items?page%5Bnumber%5D=1", specialist), ErrorCode.INVALID_VALUE)
+        assertTrue("meta" !in Json.parseToJsonElement(
+            request("GET", "/api/v1/review-items", specialist).body()).jsonObject, "unpaged list has no meta")
+
         expectError(verdict(takeOne, specialist, 99), ErrorCode.VERSION_CONFLICT, "/meta/version")
         expectError(correction(takeOne, specialist, 0), ErrorCode.CORRECTION_NEEDS_INCORRECT_TAKE)
         assertEquals("IN_REVIEW", verdict(takeOne, specialist, 0).attributes().text("result"))

@@ -22,6 +22,7 @@ class Reviews(
 ) {
     fun contributors(query: String?) = repo.contributors(query)
     fun list(filter: ItemFilter) = transactions.read { repo.list(filter) }
+    fun page(filter: ItemFilter, page: PageRequest) = transactions.read { repo.page(filter, page) }
     fun detail(id: UUID): ReviewOutcome<ReviewItem> = transactions.read {
         repo.find(id)?.let { Outcome.Success(it) } ?: failure(ErrorCode.RESOURCE_NOT_FOUND)
     }

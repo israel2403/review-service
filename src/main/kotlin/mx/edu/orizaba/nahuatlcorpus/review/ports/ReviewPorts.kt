@@ -15,6 +15,7 @@ interface Transactions {
 interface ReviewRepository {
     fun contributors(query: String?): List<Contributor>
     fun list(filter: ItemFilter): List<ReviewItem>
+    fun page(filter: ItemFilter, page: PageRequest): ItemPage
     fun find(id: UUID, lock: Boolean = false): ReviewItem?
     fun recordVerdict(id: UUID, number: Int, decision: Decision)
     fun recordCorrection(id: UUID, number: Int, correction: Correction)
