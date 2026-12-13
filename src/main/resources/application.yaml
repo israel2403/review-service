@@ -31,3 +31,9 @@ review:
     token: ${RECORDING_FEED_TOKEN:}
     poll-interval: 2s
   time-zone: America/Mexico_City
+  source: ${REVIEW_SOURCE:feed}
+  kafka:
+    bootstrap: ${REVIEW_KAFKA_BOOTSTRAP:}
+    username: ${REVIEW_KAFKA_USERNAME:}
+    password: ${REVIEW_KAFKA_PASSWORD:}
+    ca-path: ${REVIEW_KAFKA_CA_PATH:}
