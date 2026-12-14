@@ -24,6 +24,9 @@ completed result to `CORRECTION_REQUESTED` and emit that result once.
 Kafka records use the contribution ID as their key. Consumers should deduplicate
 by `eventId` because a publish can be retried after broker acknowledgment.
 
-The outbox starts empty at migration. Earlier verdicts and corrections are
-already stored in the review tables. A separate backfill can emit that history
-if a downstream consumer needs it.
+On the first start of this version, Flyway V3 backfills historical take verdicts,
+closed review results and current correction requests for active contributions.
+Corrections for deleted contributions are skipped. V3 preserves any outbox
+events already written by V2, including published events. The relay sends the
+backfill through the normal `review.verdicts` envelope. Its verdict and closure
+payloads use the fields and UTC instant format expected by corpus-service.
