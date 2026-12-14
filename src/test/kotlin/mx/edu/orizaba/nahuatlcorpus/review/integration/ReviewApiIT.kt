@@ -24,7 +24,9 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.*
 import kotlinx.serialization.json.*
+import mx.edu.orizaba.nahuatlcorpus.review.adapters.HttpFeedClient
 import mx.edu.orizaba.nahuatlcorpus.review.application.FeedPoller
+import mx.edu.orizaba.nahuatlcorpus.review.observability.withRequestId
 import mx.edu.orizaba.nahuatlcorpus.review.ports.FeedEvent
 import mx.edu.orizaba.nahuatlcorpus.review.ports.FeedPage
 import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.ErrorCode
@@ -46,6 +48,20 @@ import org.testcontainers.postgresql.PostgreSQLContainer
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = ["review.feed.poll-interval=1h"])
 @Import(ReviewApiIT.Dependencies::class)
 class ReviewApiIT {
+    @Test
+    fun recordingFeedClientForwardsTheCurrentRequestId() {
+        val requestId = "abc12345-${UUID.randomUUID()}"
+        val cursor = Long.MAX_VALUE
+        page(cursor, emptyList())
+        val result = withRequestId(requestId) {
+            HttpFeedClient(mock.baseUrl(), "fixture-feed-token").read(cursor, 200)
+        }
+        assertEquals(cursor, result.lastSeq)
+        mock.verify(getRequestedFor(urlPathEqualTo("/internal/v1/events"))
+            .withQueryParam("after", equalTo(cursor.toString()))
+            .withHeader("X-Request-Id", equalTo(requestId)))
+    }
+
     @TestConfiguration(proxyBeanMethods = false)
     class Dependencies {
         @Bean @ServiceConnection

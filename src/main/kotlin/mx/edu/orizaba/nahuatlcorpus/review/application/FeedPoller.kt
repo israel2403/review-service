@@ -4,8 +4,9 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
-import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executor
 import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlinx.serialization.Serializable
@@ -22,7 +23,7 @@ class FeedPoller(
     private val projection: FeedProjection,
     private val transactions: Transactions,
     private val clock: Clock,
-    private val executor: ExecutorService,
+    private val executor: Executor,
     private val failed: () -> Unit,
 ) {
     private val guard = Any()
@@ -36,14 +37,17 @@ class FeedPoller(
         if (!force && lastSuccess?.let { Duration.between(it, clock.instant()) <= Duration.ofSeconds(1) } == true) {
             return@synchronized null
         }
-        inFlight?.takeUnless { it.isDone } ?: executor.submit {
+        inFlight?.takeUnless { it.isDone } ?: FutureTask<Unit> {
             try {
                 readPage()
                 synchronized(guard) { lastSuccess = clock.instant() }
             } catch (_: Exception) {
                 failed()
             }
-        }.also { inFlight = it }
+        }.also {
+            executor.execute(it)
+            inFlight = it
+        }
     }
 
     private fun await(task: Future<*>?, timeoutMs: Long?) {

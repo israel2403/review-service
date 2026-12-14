@@ -31,3 +31,15 @@ review:
     token: ${RECORDING_FEED_TOKEN:}
     poll-interval: 2s
   time-zone: America/Mexico_City
+
+logging:
+  exception-conversion-word: "%nopex"
+  structured:
+    format:
+      console: ${LOG_FORMAT:ecs}
+    ecs:
+      service:
+        name: ${spring.application.name}
+        environment: ${LOG_ENVIRONMENT:local}
+    json:
+      exclude: error.stack_trace,error.message
