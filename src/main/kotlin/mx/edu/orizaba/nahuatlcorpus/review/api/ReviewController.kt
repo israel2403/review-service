@@ -13,13 +13,13 @@ import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.web.bind.annotation.*
 
 @RestController
-class ReviewController(private val reviews: Reviews, private val poller: FeedPoller) {
+class ReviewController(private val reviews: Reviews, private val poller: FeedPoller?) {
     @GetMapping("/api/v1/contributors")
     fun contributors(request: HttpServletRequest): ResponseEntity<String> {
         request.accepts()
         request.query("filter[q]")
         val query = request.search()
-        poller.catchUpIfStale()
+        poller?.catchUpIfStale()
         return json(reviews.contributors(query).map { it.resource() }.document())
     }
 
@@ -28,7 +28,7 @@ class ReviewController(private val reviews: Reviews, private val poller: FeedPol
         request.accepts()
         val filter = request.itemFilter()
         val page = request.pageRequest()
-        poller.catchUpIfStale()
+        poller?.catchUpIfStale()
         if (page == null) return json(reviews.list(filter).map { it.resource() }.document())
         val result = reviews.page(filter, page)
         return json(result.items.map { it.resource() }.document().copy(meta = result.meta()))
@@ -39,7 +39,7 @@ class ReviewController(private val reviews: Reviews, private val poller: FeedPol
         request.accepts()
         request.query()
         val key = id.resourceId()
-        poller.catchUpIfStale()
+        poller?.catchUpIfStale()
         return json(reviews.detail(key).value().resource().document())
     }
 
@@ -74,7 +74,7 @@ class ReviewController(private val reviews: Reviews, private val poller: FeedPol
     fun stats(@AuthenticationPrincipal actor: Jwt, request: HttpServletRequest): ResponseEntity<String> {
         request.accepts()
         request.query()
-        poller.catchUpIfStale()
+        poller?.catchUpIfStale()
         return json(reviews.stats(actor.specialist().id).resource().document())
     }
 

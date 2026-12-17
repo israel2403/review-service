@@ -6,6 +6,31 @@ Run `./gradlew test` with Docker available for the PostgreSQL Testcontainers tes
 
 Set `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, and `SPRING_DATASOURCE_PASSWORD` for PostgreSQL. Flyway uses the `review_service` schema. Set `RECORDING_FEED_TOKEN` to the shared token configured for recording-service. `RECORDING_FEED_URL` and `IDENTITY_JWKS_URI` default to the staging cluster services. The default poll interval is two seconds (`review.feed.poll-interval`) and the goal time zone is `America/Mexico_City` (`review.time-zone`).
 
+## Verdict events
+
+Reviews write verdicts, correction requests, and result changes to
+`review_service.outbox` in the same transaction as the review. Set
+`REVIEW_KAFKA_PUBLISH_ENABLED=true` to publish to Kafka. This is independent of
+`REVIEW_SOURCE`. The publisher uses the same bootstrap servers, SCRAM
+credentials, and PEM CA as the consumer. Its defaults are
+`review.kafka.publish-topic=review.verdicts`, `review.kafka.batch-size=100`,
+and `review.kafka.publish-interval=2s`. The consumer keeps its own topic and
+poll interval.
+
+`TakeVerdictGiven` and `CorrectionRequested` describe successful writes to
+individual takes. `ReviewClosed` is emitted when all takes have verdicts,
+once per contribution and final result. A later correction can change a
+completed result to `CORRECTION_REQUESTED` and emit that result once.
+Kafka records use the contribution ID as their key. Consumers should deduplicate
+by `eventId` because a publish can be retried after broker acknowledgment.
+
+On the first start of this version, Flyway V3 backfills historical take verdicts,
+closed review results and current correction requests for active contributions.
+Corrections for deleted contributions are skipped. V3 preserves any outbox
+events already written by V2, including published events. The relay sends the
+backfill through the normal `review.verdicts` envelope. Its verdict and closure
+payloads use the fields and UTC instant format expected by corpus-service.
+
 ## Structured logs
 
 Console logs use ECS JSON. Set `LOG_ENVIRONMENT` to the deployment environment

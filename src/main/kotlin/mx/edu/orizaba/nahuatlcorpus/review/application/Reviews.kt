@@ -6,9 +6,17 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import mx.edu.orizaba.nahuatlcorpus.review.domain.*
 import mx.edu.orizaba.nahuatlcorpus.review.ports.ReviewRepository
 import mx.edu.orizaba.nahuatlcorpus.review.ports.Transactions
+import mx.edu.orizaba.nahuatlcorpus.review.ports.VerdictEvent
+import mx.edu.orizaba.nahuatlcorpus.review.ports.VerdictOutbox
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.ContributionKind
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.REQUIRED_TAKES
 import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.ErrorCode
@@ -19,6 +27,7 @@ class Reviews(
     private val transactions: Transactions,
     private val clock: Clock,
     private val zone: ZoneId,
+    private val outbox: VerdictOutbox,
 ) {
     fun contributors(query: String?) = repo.contributors(query)
     fun list(filter: ItemFilter) = transactions.read { repo.list(filter) }
@@ -35,12 +44,20 @@ class Reviews(
             return failure(ErrorCode.REQUIRED_FIELD, "/data/attributes/reasonCategory")
         }
         if (reason.lengthExceeded()) return failure(ErrorCode.INVALID_VALUE, "/data/attributes/reason")
-        return mutate(id, number, specialist, version) { take, now ->
+        return mutate(id, number, specialist, version) { contribution, take, now ->
             if (take.decision != null) return@mutate failure(ErrorCode.TAKE_ALREADY_REVIEWED)
             val incorrect = verdict == Verdict.INCORRECT
             val decision = Decision(verdict, category.takeIf { incorrect },
                 reason?.trim()?.takeIf { incorrect && it.isNotEmpty() }, specialist, now)
             repo.recordVerdict(id, number, decision)
+            append(contribution, "TakeVerdictGiven", now) {
+                put("takeNumber", number)
+                put("verdict", decision.verdict.name)
+                decision.reasonCategory?.let { put("reasonCode", it.name) }
+                decision.reason?.let { put("note", it) }
+                put("specialistId", specialist.id.toString())
+                put("decidedAt", now.toString())
+            }
             Outcome.Success(take.copy(decision = decision))
         }
     }
@@ -51,19 +68,28 @@ class Reviews(
         val notes = observations?.trim()?.takeIf { it.isNotEmpty() }
         if (observations.lengthExceeded()) return failure(ErrorCode.INVALID_VALUE, "/data/attributes/observations")
         if (checks.isEmpty() && notes == null) return failure(ErrorCode.REQUIRED_FIELD, "/data/attributes")
-        return mutate(id, number, specialist, version) { take, now ->
+        return mutate(id, number, specialist, version) { contribution, take, now ->
             if (take.decision?.verdict != Verdict.INCORRECT || take.correction != null) {
                 return@mutate failure(ErrorCode.CORRECTION_NEEDS_INCORRECT_TAKE)
             }
             val correction = Correction(checks.distinct(), notes, specialist, now)
             repo.recordCorrection(id, number, correction)
+            append(contribution, "CorrectionRequested", now) {
+                put("takeNumber", number)
+                putJsonObject("reason") {
+                    putJsonArray("checks") { correction.checks.forEach { add(it.name) } }
+                    correction.observations?.let { put("observations", it) }
+                }
+                put("specialistId", specialist.id.toString())
+                put("requestedAt", now.toString())
+            }
             Outcome.Success(take.copy(correction = correction))
         }
     }
 
     private fun mutate(
         id: UUID, number: Int, specialist: Specialist, version: Int,
-        change: (ReviewedTake, Instant) -> ReviewOutcome<ReviewedTake>,
+        change: (Contribution, ReviewedTake, Instant) -> ReviewOutcome<ReviewedTake>,
     ): ReviewOutcome<ReviewItem> = transactions.run {
         val item = repo.find(id, lock = true) ?: return@run failure(ErrorCode.RESOURCE_NOT_FOUND)
         val take = item.takes.firstOrNull { it.take.number == number } ?: return@run failure(ErrorCode.RESOURCE_NOT_FOUND)
@@ -72,7 +98,7 @@ class Reviews(
         if (item.contribution.version != version) return@run failure(ErrorCode.VERSION_CONFLICT, "/meta/version")
 
         val now = clock.instant().truncatedTo(ChronoUnit.MICROS)
-        val updated = when (val result = change(take, now)) {
+        val updated = when (val result = change(item.contribution, take, now)) {
             is Outcome.Success -> result.value
             is Outcome.Failure -> return@run result
         }
@@ -83,7 +109,28 @@ class Reviews(
             } else it
         }
         repo.updateSummary(id, summary)
+        // A correction can appear in the API before all takes have verdicts.
+        // Close once all are decided, and emit again only for a changed final result.
+        if (summary.reviewedTakes == REQUIRED_TAKES &&
+            (item.summary.completedAt == null || summary.result != item.summary.result)
+        ) {
+            append(item.contribution, "ReviewClosed", now) {
+                put("result", summary.result.name)
+                put("correctTakes", summary.correctTakes)
+                put("incorrectTakes", summary.reviewedTakes - summary.correctTakes)
+                put("closedAt", now.toString())
+            }
+        }
         Outcome.Success(ReviewItem(item.contribution.copy(version = version + 1), summary, takes))
+    }
+
+    private fun append(contribution: Contribution, type: String, at: Instant, fields: JsonObjectBuilder.() -> Unit) {
+        val data = buildJsonObject {
+            put("contributionId", contribution.id.toString())
+            put("contributorId", contribution.contributorId.toString())
+            fields()
+        }
+        outbox.append(VerdictEvent(type, contribution.id, at, data))
     }
 
     fun stats(specialist: UUID): Stats = transactions.read {

@@ -6,9 +6,12 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.test.*
+import kotlinx.serialization.json.*
 import mx.edu.orizaba.nahuatlcorpus.review.domain.*
 import mx.edu.orizaba.nahuatlcorpus.review.ports.ReviewRepository
 import mx.edu.orizaba.nahuatlcorpus.review.ports.Transactions
+import mx.edu.orizaba.nahuatlcorpus.review.ports.VerdictEvent
+import mx.edu.orizaba.nahuatlcorpus.review.ports.VerdictOutbox
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.ContributionKind
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.TakeStyle
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.TranslationState
@@ -28,7 +31,7 @@ class ReviewsTest {
         Summary(ReviewResult.NOT_SENT, 0, 0),
         TakeStyle.entries.mapIndexed { index, style -> ReviewedTake(Take(index + 1, style, 500, -3.0, false, Instant.EPOCH)) },
     ))
-    private val reviews = Reviews(repo, repo, clock, zone)
+    private val reviews = Reviews(repo, repo, clock, zone, repo)
 
     @Test
     fun enforcesFinalVerdictsOptimisticLockingAndSingleCorrection() {
@@ -44,6 +47,7 @@ class ReviewsTest {
         repo.item = repo.item.copy(contribution = repo.item.contribution.copy(sentState = SentState.SENT))
         assertEquals("/meta/version", correct(1, 1).problem().source?.pointer)
         assertEquals(ErrorCode.CORRECTION_NEEDS_INCORRECT_TAKE, correction(1, 0).problem().code)
+        assertTrue(repo.events.isEmpty())
         assertEquals(ReviewResult.IN_REVIEW, correct(1, 0).getOrNull()?.summary?.result)
         assertEquals(ErrorCode.TAKE_ALREADY_REVIEWED, correct(1, 1).problem().code)
         val incorrect = reviews.verdict(id, 2, reviewer, 1, Verdict.INCORRECT, ReasonCategory.OTHER, "Motivo")
@@ -58,6 +62,38 @@ class ReviewsTest {
         assertEquals(clock.instant(), completed.summary.completedAt)
         assertEquals(reviewer.id, completed.summary.completedBy)
         assertEquals(ReviewResult.CORRECTION_REQUESTED, completed.summary.result)
+        assertEquals(listOf("TakeVerdictGiven", "TakeVerdictGiven", "CorrectionRequested", "TakeVerdictGiven", "ReviewClosed"),
+            repo.events.map { it.type })
+        assertTrue(repo.events.all { it.contributionId == id && it.occurredAt == clock.instant() })
+        val incorrectEvent = repo.events[1].data
+        assertEquals(JsonPrimitive("INCORRECT"), incorrectEvent["verdict"])
+        assertEquals(JsonPrimitive("OTHER"), incorrectEvent["reasonCode"])
+        assertEquals(JsonPrimitive("Motivo"), incorrectEvent["note"])
+        assertFalse("note" in repo.events.first().data)
+        val correctionEvent = repo.events[2].data
+        assertEquals(JsonPrimitive(2), correctionEvent["takeNumber"])
+        assertEquals(JsonArray(listOf(JsonPrimitive("AUDIO_QUALITY"))), correctionEvent["reason"]?.jsonObject?.get("checks"))
+        val closed = repo.events.last().data
+        assertEquals(JsonPrimitive(owner.toString()), closed["contributorId"])
+        assertEquals(JsonPrimitive("CORRECTION_REQUESTED"), closed["result"])
+        assertEquals(JsonPrimitive(2), closed["correctTakes"])
+        assertEquals(JsonPrimitive(1), closed["incorrectTakes"])
+    }
+
+    @Test
+    fun closesAgainOnlyWhenACorrectionChangesTheFinalResult() {
+        repo.item = repo.item.copy(contribution = repo.item.contribution.copy(sentState = SentState.SENT))
+        for (number in 1..3) {
+            assertNotNull(reviews.verdict(id, number, reviewer, number - 1, Verdict.INCORRECT,
+                ReasonCategory.OTHER, null).getOrNull())
+        }
+        for (number in 1..2) {
+            assertNotNull(reviews.correct(id, number, reviewer, number + 2,
+                listOf(CorrectionCheck.TRANSLATION), null).getOrNull())
+        }
+        assertEquals(listOf("INCORRECT", "CORRECTION_REQUESTED"),
+            repo.events.filter { it.type == "ReviewClosed" }.map { it.data.getValue("result").jsonPrimitive.content })
+        assertEquals(2, repo.events.count { it.type == "CorrectionRequested" })
     }
 
     @Test
@@ -66,14 +102,21 @@ class ReviewsTest {
         assertEquals("2026-12-09", stats.date)
         assertEquals(Instant.parse("2026-12-09T06:00:00Z") to Instant.parse("2026-12-10T06:00:00Z"), repo.bounds)
         assertEquals(GoalProgress(0, 5), stats.words)
-        val next = Reviews(repo, repo, Clock.offset(clock, java.time.Duration.ofSeconds(1)), zone).stats(reviewer.id)
+        val next = Reviews(repo, repo, Clock.offset(clock, java.time.Duration.ofSeconds(1)), zone, repo).stats(reviewer.id)
         assertEquals("2026-12-10", next.date)
         assertEquals(Instant.parse("2026-12-10T06:00:00Z") to Instant.parse("2026-12-11T06:00:00Z"), repo.bounds)
     }
 
     private fun ReviewOutcome<*>.problem() = assertIs<Outcome.Failure<List<Problem>>>(this).error.single()
 
-    private class MemoryReviews(var item: ReviewItem) : ReviewRepository, Transactions {
+    private class MemoryReviews(var item: ReviewItem) : ReviewRepository, Transactions, VerdictOutbox {
+        val events = mutableListOf<VerdictEvent>()
+
+        override fun append(event: VerdictEvent) {
+            assertTrue(inTransaction)
+            events.add(event)
+        }
+
         private var inTransaction = false
         var bounds: Pair<Instant, Instant>? = null
         override fun <T : Any> run(block: () -> T): T {
