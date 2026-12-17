@@ -13,6 +13,7 @@ import mx.edu.orizaba.nahuatlcorpus.review.application.Reviews
 import mx.edu.orizaba.nahuatlcorpus.review.ports.*
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.jdbc.core.simple.JdbcClient
@@ -28,6 +29,14 @@ class ReviewConfiguration {
     @Bean fun transactions(manager: PlatformTransactionManager): Transactions = JdbcTransactions(TransactionTemplate(manager))
 
     @Bean
+    fun reviews(repository: ReviewRepository, tx: Transactions, clock: Clock, @Value("\${review.time-zone}") zone: String) =
+        Reviews(repository, tx, clock, ZoneId.of(zone))
+}
+
+@Configuration(proxyBeanMethods = false)
+@ConditionalOnProperty(prefix = "review", name = ["source"], havingValue = "feed", matchIfMissing = true)
+class FeedConfiguration {
+    @Bean
     fun feedClient(@Value("\${review.feed.url}") url: String, @Value("\${review.feed.token}") token: String): FeedClient =
         HttpFeedClient(url, token)
 
@@ -41,11 +50,7 @@ class ReviewConfiguration {
 
     @Bean fun feedSchedule(poller: FeedPoller) = FeedSchedule(poller)
 
-    @Bean
-    fun reviews(repository: ReviewRepository, tx: Transactions, clock: Clock, @Value("\${review.time-zone}") zone: String) =
-        Reviews(repository, tx, clock, ZoneId.of(zone))
-
-    private companion object { val log = LoggerFactory.getLogger(ReviewConfiguration::class.java) }
+    private companion object { val log = LoggerFactory.getLogger(FeedConfiguration::class.java) }
 }
 
 class FeedSchedule(private val poller: FeedPoller) {
