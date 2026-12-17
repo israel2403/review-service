@@ -37,3 +37,4 @@ review:
     username: ${REVIEW_KAFKA_USERNAME:}
     password: ${REVIEW_KAFKA_PASSWORD:}
     ca-path: ${REVIEW_KAFKA_CA_PATH:}
+    publish-enabled: ${REVIEW_KAFKA_PUBLISH_ENABLED:false}

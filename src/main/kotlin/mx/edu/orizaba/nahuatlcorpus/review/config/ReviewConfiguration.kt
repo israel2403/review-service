@@ -8,6 +8,7 @@ import mx.edu.orizaba.nahuatlcorpus.review.adapters.HttpFeedClient
 import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcFeedProjection
 import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcReviews
 import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcTransactions
+import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcVerdictOutbox
 import mx.edu.orizaba.nahuatlcorpus.review.application.FeedPoller
 import mx.edu.orizaba.nahuatlcorpus.review.application.Reviews
 import mx.edu.orizaba.nahuatlcorpus.review.ports.*
@@ -23,14 +24,17 @@ import org.springframework.transaction.support.TransactionTemplate
 
 @Configuration(proxyBeanMethods = false)
 class ReviewConfiguration {
+    @Bean fun verdictOutbox(db: JdbcClient) = JdbcVerdictOutbox(db)
     @Bean fun clock(): Clock = Clock.systemUTC()
     @Bean fun reviewsRepository(db: JdbcClient): ReviewRepository = JdbcReviews(db)
     @Bean fun projection(db: JdbcClient): FeedProjection = JdbcFeedProjection(db)
     @Bean fun transactions(manager: PlatformTransactionManager): Transactions = JdbcTransactions(TransactionTemplate(manager))
 
     @Bean
-    fun reviews(repository: ReviewRepository, tx: Transactions, clock: Clock, @Value("\${review.time-zone}") zone: String) =
-        Reviews(repository, tx, clock, ZoneId.of(zone))
+    fun reviews(
+        repository: ReviewRepository, tx: Transactions, clock: Clock,
+        @Value("\${review.time-zone}") zone: String, outbox: VerdictOutbox,
+    ) = Reviews(repository, tx, clock, ZoneId.of(zone), outbox)
 }
 
 @Configuration(proxyBeanMethods = false)
