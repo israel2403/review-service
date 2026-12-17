@@ -28,6 +28,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
+    runtimeOnly(libs.micrometer.prometheus)
     implementation("org.springframework.boot:spring-boot-starter-kotlinx-serialization-json")
     implementation("org.apache.kafka:kafka-clients")
     constraints {

@@ -258,6 +258,29 @@ class ReviewApiIT {
         request("POST", "$take/correction-request", token,
             """{"data":{"type":"correction-requests","attributes":$attrs},"meta":{"version":$version}}""")
 
+    @Test
+    fun exposesPrometheusScrapeWithoutOpeningOtherActuatorEndpoints() {
+        assertEquals(401, request("GET", "/actuator/private-fixture-segment", null).statusCode())
+        assertEquals(401, request("GET", "/actuator/env", null).statusCode())
+        assertEquals(401, request("POST", "/actuator/prometheus", null).statusCode())
+
+        val reviewer = UUID.randomUUID()
+        val itemId = UUID.randomUUID()
+        val bearer = token(reviewer, "SPECIALIST")
+        expectError(request("GET", "/api/v1/review-items/$itemId", bearer), ErrorCode.RESOURCE_NOT_FOUND)
+
+        val scrape = request("GET", "/actuator/prometheus", null, accept = "text/plain")
+        assertEquals(200, scrape.statusCode())
+        assertTrue(scrape.headers().firstValue("Content-Type").orElse("").startsWith("text/plain"))
+        assertTrue("jvm_" in scrape.body())
+        assertTrue("http_server_requests" in scrape.body())
+        assertTrue("private-fixture-segment" !in scrape.body())
+        assertTrue("uri=\"/api/v1/review-items/{id}\"" in scrape.body())
+        assertTrue(itemId.toString() !in scrape.body())
+        assertTrue(reviewer.toString() !in scrape.body())
+        assertTrue(bearer !in scrape.body())
+    }
+
     private fun request(
         method: String, path: String, token: String?, body: String? = null, accept: String = JSON_API_MEDIA_TYPE,
     ): HttpResponse<String> {
