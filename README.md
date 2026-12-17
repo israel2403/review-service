@@ -30,3 +30,18 @@ Corrections for deleted contributions are skipped. V3 preserves any outbox
 events already written by V2, including published events. The relay sends the
 backfill through the normal `review.verdicts` envelope. Its verdict and closure
 payloads use the fields and UTC instant format expected by corpus-service.
+
+## Structured logs
+
+Console logs use ECS JSON. Set `LOG_ENVIRONMENT` to the deployment environment
+and use `LOG_FORMAT=` (an empty value) for plain text locally. Requests echo a
+validated or generated `X-Request-Id`. Search for the same value in the
+`request.id` log field. Request-completion messages include only the response
+status. API error identifiers and documents retain their existing format.
+Recording feed calls forward the ID of the request that started the poll.
+When a scheduled poll starts independently, it generates its own ID.
+
+When phase 3 event producers and consumers are wired for correlation, the
+producer will carry the originating ID in the Kafka record header
+`request-id`. The consumer will validate it, set `request.id` while processing
+and clear it afterward. This phase changes HTTP correlation only.

@@ -38,3 +38,16 @@ review:
     password: ${REVIEW_KAFKA_PASSWORD:}
     ca-path: ${REVIEW_KAFKA_CA_PATH:}
     publish-enabled: ${REVIEW_KAFKA_PUBLISH_ENABLED:false}
+
+
+logging:
+  exception-conversion-word: "%nopex"
+  structured:
+    format:
+      console: ${LOG_FORMAT:ecs}
+    ecs:
+      service:
+        name: ${spring.application.name}
+        environment: ${LOG_ENVIRONMENT:local}
+    json:
+      exclude: error.stack_trace,error.message

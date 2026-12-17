@@ -10,15 +10,39 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import mx.edu.orizaba.nahuatlcorpus.review.domain.Contribution
 import mx.edu.orizaba.nahuatlcorpus.review.domain.SentState
 import mx.edu.orizaba.nahuatlcorpus.review.domain.Take
+import mx.edu.orizaba.nahuatlcorpus.review.observability.REQUEST_ID_MDC
+import mx.edu.orizaba.nahuatlcorpus.review.observability.withRequestId
+import mx.edu.orizaba.nahuatlcorpus.review.observability.withRequestIds
 import mx.edu.orizaba.nahuatlcorpus.review.ports.*
+import org.slf4j.MDC
 
 class FeedPollerTest {
+    @Test
+    fun propagatesCallerIdToFeedWorkerAndClearsItAfterPolling() {
+        val repo = MemoryProjection()
+        val observed = mutableListOf<String?>()
+        Executors.newSingleThreadExecutor().use { executor ->
+            val poller = FeedPoller(FeedClient { after, _ ->
+                observed.add(MDC.get(REQUEST_ID_MDC))
+                FeedPage(emptyList(), after)
+            }, repo, repo, Clock.systemUTC(), executor.withRequestIds()) { error("Unexpected poll failure") }
+            withRequestId("abc12345-feed") { poller.catchUpIfStale() }
+            poller.poll()
+            assertEquals("abc12345-feed", observed.first())
+            val scheduled = assertNotNull(observed.last())
+            assertEquals(scheduled, UUID.fromString(scheduled).toString())
+            assertNull(executor.submit<String?> { MDC.get(REQUEST_ID_MDC) }.get())
+        }
+    }
+
     @Test
     fun appliesPagesOnceAndRollsBackTheWholePageOnFailure() {
         val repo = MemoryProjection()

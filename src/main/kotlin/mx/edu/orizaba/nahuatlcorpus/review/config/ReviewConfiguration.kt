@@ -11,6 +11,7 @@ import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcTransactions
 import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcVerdictOutbox
 import mx.edu.orizaba.nahuatlcorpus.review.application.FeedPoller
 import mx.edu.orizaba.nahuatlcorpus.review.application.Reviews
+import mx.edu.orizaba.nahuatlcorpus.review.observability.withRequestIds
 import mx.edu.orizaba.nahuatlcorpus.review.ports.*
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
@@ -50,7 +51,7 @@ class FeedConfiguration {
     @Bean
     fun feedPoller(
         client: FeedClient, projection: FeedProjection, tx: Transactions, clock: Clock, feedExecutor: ExecutorService,
-    ) = FeedPoller(client, projection, tx, clock, feedExecutor) { log.warn("Recording feed poll failed") }
+    ) = FeedPoller(client, projection, tx, clock, feedExecutor.withRequestIds()) { log.warn("Recording feed poll failed") }
 
     @Bean fun feedSchedule(poller: FeedPoller) = FeedSchedule(poller)
 
