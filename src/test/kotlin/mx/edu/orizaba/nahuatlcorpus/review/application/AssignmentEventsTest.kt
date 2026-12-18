@@ -10,7 +10,7 @@ import mx.edu.orizaba.nahuatlcorpus.review.adapters.KafkaContributionConsumer
 import mx.edu.orizaba.nahuatlcorpus.review.domain.Contribution
 import mx.edu.orizaba.nahuatlcorpus.review.domain.Take
 import mx.edu.orizaba.nahuatlcorpus.review.ports.AssignmentProjection
-import mx.edu.orizaba.nahuatlcorpus.review.ports.FeedProjection
+import mx.edu.orizaba.nahuatlcorpus.review.ports.ContributionProjection
 import mx.edu.orizaba.nahuatlcorpus.review.ports.Transactions
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.apache.kafka.clients.consumer.MockConsumer
@@ -36,16 +36,14 @@ class AssignmentEventsTest {
         val transactions = object : Transactions {
             override fun <T : Any> run(block: () -> T): T = block()
         }
-        val unusedFeed = object : FeedProjection {
-            override fun cursor(lock: Boolean): Long = error("Unexpected recording event")
-            override fun advance(seq: Long): Unit = error("Unexpected recording event")
-            override fun markProcessed(event: UUID): Boolean = error("Unexpected recording event")
+        val unusedProjection = object : ContributionProjection {
+                    override fun markProcessed(event: UUID): Boolean = error("Unexpected recording event")
             override fun announce(contribution: Contribution, occurredAt: Instant): Unit = error("Unexpected recording event")
             override fun storeTake(id: UUID, take: Take): Unit = error("Unexpected recording event")
             override fun submit(id: UUID, at: Instant): Unit = error("Unexpected recording event")
             override fun delete(id: UUID): Unit = error("Unexpected recording event")
         }
-        KafkaContributionConsumer(consumer, "recording.contributions", ContributionEvents(unusedFeed),
+        KafkaContributionConsumer(consumer, "recording.contributions", ContributionEvents(unusedProjection),
             transactions, 60_000, topic, events).use { adapter ->
             assertEquals(setOf("recording.contributions", topic), consumer.subscription())
             consumer.updateBeginningOffsets(mapOf(partition to 0L))

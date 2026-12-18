@@ -21,11 +21,13 @@ import java.util.UUID
 import kotlin.test.*
 import kotlinx.serialization.json.*
 import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcAssignments
+import mx.edu.orizaba.nahuatlcorpus.review.adapters.KafkaContributionConsumer
+import org.springframework.test.context.bean.override.mockito.MockitoBean
 import mx.edu.orizaba.nahuatlcorpus.review.application.AssignmentEvents
 import mx.edu.orizaba.nahuatlcorpus.review.application.ContributionEvent
 import mx.edu.orizaba.nahuatlcorpus.review.domain.Contribution
 import mx.edu.orizaba.nahuatlcorpus.review.domain.Take
-import mx.edu.orizaba.nahuatlcorpus.review.ports.FeedProjection
+import mx.edu.orizaba.nahuatlcorpus.review.ports.ContributionProjection
 import mx.edu.orizaba.nahuatlcorpus.review.ports.Transactions
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.ContributionKind
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.TakeStyle
@@ -45,7 +47,8 @@ import org.springframework.test.context.DynamicPropertySource
 import org.testcontainers.postgresql.PostgreSQLContainer
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = ["review.assignments.enforced=true", "review.feed.poll-interval=1h"])
+    properties = ["review.assignments.enforced=true", "review.kafka.bootstrap=localhost:1", "review.kafka.username=fixture",
+        "review.kafka.password=fixture", "review.kafka.ca-path=/unused"])
 @Import(AssignmentApiIT.Dependencies::class)
 class AssignmentApiIT {
     @TestConfiguration(proxyBeanMethods = false)
@@ -55,8 +58,9 @@ class AssignmentApiIT {
     }
 
     @LocalServerPort private var port: Int = 0
+    @MockitoBean lateinit var kafkaConsumer: KafkaContributionConsumer
     @Autowired lateinit var db: JdbcClient
-    @Autowired lateinit var projection: FeedProjection
+    @Autowired lateinit var projection: ContributionProjection
     @Autowired lateinit var transactions: Transactions
 
     @Test
@@ -184,10 +188,7 @@ class AssignmentApiIT {
         fun properties(registry: DynamicPropertyRegistry) {
             mock.start()
             mock.stubFor(get(urlEqualTo("/jwks")).willReturn(okJson(JWKSet(signing.toPublicJWK()).toString())))
-            mock.stubFor(get(urlPathEqualTo("/internal/v1/events")).willReturn(okJson("""{"events":[],"lastSeq":0}""")))
             registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri") { "${mock.baseUrl()}/jwks" }
-            registry.add("review.feed.url") { mock.baseUrl() }
-            registry.add("review.feed.token") { "fixture-feed-token" }
         }
 
         private fun token(id: UUID): String {

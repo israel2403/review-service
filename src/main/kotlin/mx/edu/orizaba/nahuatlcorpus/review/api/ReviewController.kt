@@ -1,7 +1,6 @@
 package mx.edu.orizaba.nahuatlcorpus.review.api
 
 import jakarta.servlet.http.HttpServletRequest
-import mx.edu.orizaba.nahuatlcorpus.review.application.FeedPoller
 import mx.edu.orizaba.nahuatlcorpus.review.application.Reviews
 import mx.edu.orizaba.nahuatlcorpus.review.domain.ReasonCategory
 import mx.edu.orizaba.nahuatlcorpus.review.domain.Verdict
@@ -13,13 +12,12 @@ import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.web.bind.annotation.*
 
 @RestController
-class ReviewController(private val reviews: Reviews, private val poller: FeedPoller?) {
+class ReviewController(private val reviews: Reviews) {
     @GetMapping("/api/v1/contributors")
     fun contributors(@AuthenticationPrincipal actor: Jwt, request: HttpServletRequest): ResponseEntity<String> {
         request.accepts()
         request.query("filter[q]")
         val query = request.search()
-        poller?.catchUpIfStale()
         return json(reviews.contributors(query, actor.specialist().id).map { it.resource() }.document())
     }
 
@@ -28,7 +26,6 @@ class ReviewController(private val reviews: Reviews, private val poller: FeedPol
         request.accepts()
         val filter = request.itemFilter()
         val page = request.pageRequest()
-        poller?.catchUpIfStale()
         if (page == null) return json(reviews.list(filter, actor.specialist().id).map { it.resource() }.document())
         val result = reviews.page(filter, page, actor.specialist().id)
         return json(result.items.map { it.resource() }.document().copy(meta = result.meta()))
@@ -39,7 +36,6 @@ class ReviewController(private val reviews: Reviews, private val poller: FeedPol
         request.accepts()
         request.query()
         val key = id.resourceId()
-        poller?.catchUpIfStale()
         return json(reviews.detail(key, actor.specialist().id).value().resource().document())
     }
 
@@ -74,7 +70,6 @@ class ReviewController(private val reviews: Reviews, private val poller: FeedPol
     fun stats(@AuthenticationPrincipal actor: Jwt, request: HttpServletRequest): ResponseEntity<String> {
         request.accepts()
         request.query()
-        poller?.catchUpIfStale()
         return json(reviews.stats(actor.specialist().id).resource().document())
     }
 

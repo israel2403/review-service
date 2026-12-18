@@ -24,12 +24,13 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.*
 import kotlinx.serialization.json.*
-import mx.edu.orizaba.nahuatlcorpus.review.adapters.HttpFeedClient
 import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcAssignments
-import mx.edu.orizaba.nahuatlcorpus.review.application.FeedPoller
-import mx.edu.orizaba.nahuatlcorpus.review.observability.withRequestId
-import mx.edu.orizaba.nahuatlcorpus.review.ports.FeedEvent
-import mx.edu.orizaba.nahuatlcorpus.review.ports.FeedPage
+import mx.edu.orizaba.nahuatlcorpus.review.adapters.KafkaContributionConsumer
+import mx.edu.orizaba.nahuatlcorpus.review.application.ContributionEvent
+import mx.edu.orizaba.nahuatlcorpus.review.application.ContributionEvents
+import mx.edu.orizaba.nahuatlcorpus.review.ports.ContributionProjection
+import mx.edu.orizaba.nahuatlcorpus.review.ports.Transactions
+import org.springframework.test.context.bean.override.mockito.MockitoBean
 import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.ErrorCode
 import mx.edu.orizaba.nahuatlcorpus.shared.jsonapi.JSON_API_MEDIA_TYPE
 import org.junit.jupiter.api.AfterAll
@@ -46,23 +47,10 @@ import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.testcontainers.postgresql.PostgreSQLContainer
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = ["review.feed.poll-interval=1h"])
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = ["review.kafka.bootstrap=localhost:1", "review.kafka.username=fixture",
+    "review.kafka.password=fixture", "review.kafka.ca-path=/unused"])
 @Import(ReviewApiIT.Dependencies::class)
 class ReviewApiIT {
-    @Test
-    fun recordingFeedClientForwardsTheCurrentRequestId() {
-        val requestId = "abc12345-${UUID.randomUUID()}"
-        val cursor = Long.MAX_VALUE
-        page(cursor, emptyList())
-        val result = withRequestId(requestId) {
-            HttpFeedClient(mock.baseUrl(), "fixture-feed-token").read(cursor, 200)
-        }
-        assertEquals(cursor, result.lastSeq)
-        mock.verify(getRequestedFor(urlPathEqualTo("/internal/v1/events"))
-            .withQueryParam("after", equalTo(cursor.toString()))
-            .withHeader("X-Request-Id", equalTo(requestId)))
-    }
-
     @TestConfiguration(proxyBeanMethods = false)
     class Dependencies {
         @Bean @ServiceConnection
@@ -79,7 +67,9 @@ class ReviewApiIT {
     }
 
     @LocalServerPort private var port: Int = 0
-    @Autowired lateinit var poller: FeedPoller
+    @MockitoBean lateinit var kafkaConsumer: KafkaContributionConsumer
+    @Autowired lateinit var projection: ContributionProjection
+    @Autowired lateinit var transactions: Transactions
     @Autowired lateinit var jdbc: JdbcClient
 
     @Test
@@ -92,9 +82,9 @@ class ReviewApiIT {
         val receiving = UUID.randomUUID()
         val older = UUID.randomUUID()
         val deleted = UUID.randomUUID()
-        val feed = mutableListOf<FeedEvent>()
+        val events = mutableListOf<ContributionEvent>()
         fun event(type: String, at: String = "2026-12-09T14:00:00Z", data: JsonObjectBuilder.() -> Unit) {
-            feed += FeedEvent(feed.size + 1L, UUID.randomUUID().toString(), type, 1, at, buildJsonObject(data))
+            events += ContributionEvent(UUID.randomUUID().toString(), type, 1, at, buildJsonObject(data))
         }
         fun announce(id: UUID, code: Int, word: String, created: String) =
             event("ContributionAnnounced", created) {
@@ -122,14 +112,9 @@ class ReviewApiIT {
         announce(deleted, 17, "Yōllōtl", "2026-12-09T13:30:00Z")
         event("ContributionDeleted") { put("contributionId", deleted.toString()) }
         event("UnknownEvent") {}
-        val firstCursor = feed.last().seq
-        page(0, feed)
-        page(firstCursor, emptyList())
-        poller.poll()
-        // An initial scheduled poll may have already started with the empty page.
-        if (jdbc.sql("SELECT last_seq FROM review_service.feed_cursor WHERE source = 'recording'")
-                .query(Long::class.javaObjectType).single() == 0L
-        ) poller.poll()
+        val firstCount = events.size
+        val consumer = ContributionEvents(projection)
+        transactions.run { events.forEach(consumer::apply) }
 
         // With the flag off, even an assignment to a different specialist changes no response.
         JdbcAssignments(jdbc).assign(contributor, UUID.randomUUID(), 1, Instant.EPOCH)
@@ -155,9 +140,7 @@ class ReviewApiIT {
         assertEquals(JsonNull, takes[1].jsonObject["durationMs"])
         assertEquals("EXPRESSIVE", takes[2].jsonObject.text("style"))
         assertEquals(url, detail.getValue("links").jsonObject.text("self"))
-        assertEquals(firstCursor, jdbc.sql("SELECT last_seq FROM review_service.feed_cursor WHERE source = 'recording'")
-            .query(Long::class.javaObjectType).single())
-        assertEquals(firstCursor, jdbc.sql("SELECT count(*) FROM review_service.processed_events")
+        assertEquals(firstCount.toLong(), jdbc.sql("SELECT count(*) FROM review_service.processed_events")
             .query(Long::class.javaObjectType).single())
 
         expectError(verdict(takeOne, self, 0), ErrorCode.SELF_REVIEW_FORBIDDEN)
@@ -177,11 +160,9 @@ class ReviewApiIT {
         take(receiving, 2)
         take(receiving, 3)
         submit(receiving, "2026-12-09T17:00:00Z")
-        // Replay an event ID under a new sequence to exercise idempotency in PostgreSQL.
-        feed += feed.first().copy(seq = feed.size + 1L)
-        val last = feed.last().seq
-        page(firstCursor, feed.drop(firstCursor.toInt()))
-        page(last, emptyList())
+        // Replay an event ID to exercise idempotency in PostgreSQL.
+        events += events.first()
+        transactions.run { events.drop(firstCount).forEach(consumer::apply) }
         now.set(Instant.parse("2026-12-10T05:59:59Z"))
         assertEquals("PENDING", request("GET", url, specialist).attributes().text("result"))
 
@@ -243,14 +224,13 @@ class ReviewApiIT {
         assertEquals(5, next.getValue("words").jsonObject.getValue("target").jsonPrimitive.int)
         assertEquals(3, next.getValue("phrases").jsonObject.getValue("target").jsonPrimitive.int)
 
-        val corrupt = FeedEvent(last + 2, UUID.randomUUID().toString(), "TakeStored", 1,
+        val corrupt = ContributionEvent(UUID.randomUUID().toString(), "TakeStored", 1,
             "2026-12-09T18:00:00Z", buildJsonObject {})
-        val tombstone = FeedEvent(last + 1, UUID.randomUUID().toString(), "ContributionDeleted", 1,
+        val tombstone = ContributionEvent(UUID.randomUUID().toString(), "ContributionDeleted", 1,
             "2026-12-09T18:00:00Z", buildJsonObject { put("contributionId", receiving.toString()) })
-        page(last, listOf(tombstone, corrupt))
-        poller.poll()
-        assertEquals(last, jdbc.sql("SELECT last_seq FROM review_service.feed_cursor WHERE source = 'recording'")
-            .query(Long::class.javaObjectType).single())
+        val processed = jdbc.sql("SELECT count(*) FROM review_service.processed_events").query(Long::class.javaObjectType).single()
+        assertFails { transactions.run { consumer.apply(tombstone); consumer.apply(corrupt) } }
+        assertEquals(processed, jdbc.sql("SELECT count(*) FROM review_service.processed_events").query(Long::class.javaObjectType).single())
         assertEquals("CORRECTION_REQUESTED", request("GET", url, specialist).attributes().text("result"))
     }
 
@@ -322,17 +302,7 @@ class ReviewApiIT {
         fun properties(registry: DynamicPropertyRegistry) {
             mock.start()
             mock.stubFor(get(urlEqualTo("/jwks")).willReturn(okJson(JWKSet(signing.toPublicJWK()).toString())))
-            page(0, emptyList())
             registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri") { "${mock.baseUrl()}/jwks" }
-            registry.add("review.feed.url") { mock.baseUrl() }
-            registry.add("review.feed.token") { "fixture-feed-token" }
-        }
-
-        private fun page(after: Long, events: List<FeedEvent>) {
-            mock.stubFor(get(urlPathEqualTo("/internal/v1/events"))
-                .withHeader("Authorization", equalTo("Bearer fixture-feed-token"))
-                .withQueryParam("after", equalTo(after.toString())).withQueryParam("limit", equalTo("200"))
-                .willReturn(okJson(Json.encodeToString(FeedPage(events, events.lastOrNull()?.seq ?: after)))))
         }
 
         private fun token(id: UUID, role: String, name: String? = null): String {

@@ -2,8 +2,6 @@ package mx.edu.orizaba.nahuatlcorpus.review.ports
 
 import java.time.Instant
 import java.util.UUID
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonObject
 import mx.edu.orizaba.nahuatlcorpus.review.domain.*
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.ContributionKind
 
@@ -26,26 +24,7 @@ interface ReviewRepository {
     fun recent(): List<RecentVerdict>
 }
 
-fun interface FeedClient {
-    fun read(after: Long, limit: Int): FeedPage
-}
-
-@Serializable
-data class FeedPage(val events: List<FeedEvent>, val lastSeq: Long)
-
-@Serializable
-data class FeedEvent(
-    val seq: Long,
-    val eventId: String,
-    val type: String,
-    val version: Int,
-    val occurredAt: String,
-    val data: JsonObject,
-)
-
-interface FeedProjection {
-    fun cursor(lock: Boolean = false): Long
-    fun advance(seq: Long)
+interface ContributionProjection {
     fun markProcessed(event: UUID): Boolean
     fun announce(contribution: Contribution, occurredAt: Instant)
     fun storeTake(id: UUID, take: Take)

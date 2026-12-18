@@ -7,7 +7,7 @@ import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcFeedProjection
+import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcContributionProjection
 import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcReviews
 import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcTransactions
 import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcVerdictOutbox
@@ -42,7 +42,7 @@ class VerdictBackfillIT {
 
             val db = JdbcClient.create(source)
             val transactions = JdbcTransactions(TransactionTemplate(DataSourceTransactionManager(source)))
-            val projection = JdbcFeedProjection(db)
+            val projection = JdbcContributionProjection(db)
             val repository = JdbcReviews(db)
             val outbox = JdbcVerdictOutbox(db)
             val expected = mutableListOf<VerdictEvent>()

@@ -15,7 +15,10 @@ class KafkaReviewProperties(
     val batchSize: Int = 100,
 ) {
     init {
-        require(listOf(bootstrap, username, password, caPath).none(String::isBlank))
+        require(bootstrap.isNotBlank()) { "REVIEW_KAFKA_BOOTSTRAP is required" }
+        require(username.isNotBlank()) { "REVIEW_KAFKA_USERNAME is required" }
+        require(password.isNotBlank()) { "REVIEW_KAFKA_PASSWORD is required" }
+        require(caPath.isNotBlank()) { "REVIEW_KAFKA_CA_PATH is required" }
     }
 
     fun connection(): Map<String, Any> = mapOf(

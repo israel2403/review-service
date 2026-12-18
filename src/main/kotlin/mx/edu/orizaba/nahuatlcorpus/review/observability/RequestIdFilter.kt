@@ -4,7 +4,6 @@ import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import java.util.UUID
-import java.util.concurrent.Executor
 import org.slf4j.LoggerFactory
 import org.slf4j.MDC
 import org.springframework.core.Ordered
@@ -43,11 +42,4 @@ internal inline fun <T> withRequestId(id: String, block: () -> T): T {
     } finally {
         if (previous == null) MDC.remove(REQUEST_ID_MDC) else MDC.put(REQUEST_ID_MDC, previous)
     }
-}
-
-
-// A shared poll keeps the context of the caller that submitted it.
-internal fun Executor.withRequestIds() = Executor { task ->
-    val id = MDC.get(REQUEST_ID_MDC) ?: UUID.randomUUID().toString()
-    execute { withRequestId(id) { task.run() } }
 }
