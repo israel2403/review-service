@@ -143,8 +143,21 @@ data class ItemPage(val items: List<ReviewItem>, val total: Long, val request: P
     val totalPages: Long get() = (total + request.size - 1) / request.size
 }
 
-data class Problem(val code: ErrorCode, val source: ErrorSource? = null, val meta: JsonObject? = null)
+data class Problem(
+    val code: ErrorCode,
+    val source: ErrorSource? = null,
+    val meta: JsonObject? = null,
+    // Shared 0.4.0 has no FORBIDDEN code. Keep its HTTP status and use the assignment-specific wire code.
+    val assignmentDenied: Boolean = false,
+) {
+    val publicCode: String get() = if (assignmentDenied) "FORBIDDEN" else code.name
+    val publicTitle: String get() = if (assignmentDenied) "Forbidden" else code.title
+}
 typealias ReviewOutcome<T> = Outcome<T, List<Problem>>
 
 fun failure(code: ErrorCode, pointer: String? = null): Outcome.Failure<List<Problem>> =
     Outcome.Failure(listOf(Problem(code, pointer?.let { ErrorSource(pointer = it) })))
+
+
+fun assignmentForbidden(): Outcome.Failure<List<Problem>> =
+    Outcome.Failure(listOf(Problem(ErrorCode.INSUFFICIENT_ROLE, assignmentDenied = true)))

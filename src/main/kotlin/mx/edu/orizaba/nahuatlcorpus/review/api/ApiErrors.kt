@@ -35,10 +35,10 @@ object ApiErrors {
     fun body(problems: List<Problem>, requestId: String? = null, statusOverride: Int? = null): String =
         JsonApiJson.encodeToString(JsonApiDocument(errors = problems.map { problem ->
             val id = UUID.randomUUID().toString()
-            log.info("Review API error {} request {} code {}", id, requestId, problem.code.name)
+            log.info("Review API error {} request {} code {}", id, requestId, problem.publicCode)
             ErrorObject(
-                id = id, status = (statusOverride ?: problem.code.httpStatus).toString(), code = problem.code.name,
-                title = problem.code.title, detail = problem.code.title.takeUnless { problem.code == ErrorCode.INTERNAL_ERROR },
+                id = id, status = (statusOverride ?: problem.code.httpStatus).toString(), code = problem.publicCode,
+                title = problem.publicTitle, detail = problem.publicTitle.takeUnless { problem.code == ErrorCode.INTERNAL_ERROR },
                 source = problem.source, meta = problem.meta,
             )
         }))

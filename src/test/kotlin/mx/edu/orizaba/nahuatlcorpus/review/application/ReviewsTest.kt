@@ -7,6 +7,7 @@ import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.test.*
 import kotlinx.serialization.json.*
+import mx.edu.orizaba.nahuatlcorpus.review.api.ApiErrors
 import mx.edu.orizaba.nahuatlcorpus.review.domain.*
 import mx.edu.orizaba.nahuatlcorpus.review.ports.ReviewRepository
 import mx.edu.orizaba.nahuatlcorpus.review.ports.Transactions
@@ -107,6 +108,38 @@ class ReviewsTest {
         assertEquals(Instant.parse("2026-12-10T06:00:00Z") to Instant.parse("2026-12-11T06:00:00Z"), repo.bounds)
     }
 
+    @Test
+    fun assignmentFlagScopesReadsAndRejectsWritesBeforeAnySideEffect() {
+        repo.item = repo.item.copy(contribution = repo.item.contribution.copy(sentState = SentState.SENT))
+        val original = repo.item
+        val enforced = Reviews(repo, repo, clock, zone, repo, assignmentsEnforced = true)
+        val someoneElse = UUID.randomUUID()
+        val filter = ItemFilter()
+        repo.assigned = someoneElse
+        assertEquals(listOf(original), reviews.list(filter, reviewer.id))
+        assertEquals(1L, reviews.page(filter, PageRequest(1, 1), reviewer.id).total)
+        assertTrue(enforced.list(filter, reviewer.id).isEmpty())
+        assertEquals(0L, enforced.page(filter, PageRequest(1, 1), reviewer.id).total)
+        val denied = enforced.detail(id, reviewer.id).problem()
+        assertEquals("FORBIDDEN", denied.publicCode)
+        val error = Json.parseToJsonElement(ApiErrors.body(listOf(denied))).jsonObject
+            .getValue("errors").jsonArray.single().jsonObject
+        assertEquals("403", error.getValue("status").jsonPrimitive.content)
+        assertEquals("FORBIDDEN", error.getValue("code").jsonPrimitive.content)
+        assertEquals("FORBIDDEN", enforced.verdict(id, 1, reviewer, 0, Verdict.CORRECT, null, null).problem().publicCode)
+        assertEquals("FORBIDDEN", enforced.correct(id, 1, reviewer, 0,
+            listOf(CorrectionCheck.AUDIO_QUALITY), null).problem().publicCode)
+        assertEquals(original, repo.item)
+        assertTrue(repo.events.isEmpty())
+        repo.assigned = null
+        assertTrue(enforced.list(filter, reviewer.id).isEmpty())
+        repo.assigned = reviewer.id
+        assertEquals(original, enforced.detail(id, reviewer.id).getOrNull())
+        assertEquals(1L, enforced.page(filter, PageRequest(1, 1), reviewer.id).total)
+        assertNotNull(enforced.verdict(id, 1, reviewer, 0, Verdict.CORRECT, null, null).getOrNull())
+        assertEquals(1, repo.events.size)
+    }
+
     private fun ReviewOutcome<*>.problem() = assertIs<Outcome.Failure<List<Problem>>>(this).error.single()
 
     private class MemoryReviews(var item: ReviewItem) : ReviewRepository, Transactions, VerdictOutbox {
@@ -129,6 +162,12 @@ class ReviewsTest {
             return item.takeIf { it.contribution.id == id }
         }
 
+        var assigned: UUID? = null
+        override fun assignedTo(contributor: UUID, specialist: UUID, lock: Boolean): Boolean {
+            if (lock) assertTrue(inTransaction)
+            return item.contribution.contributorId == contributor && assigned == specialist
+        }
+
         override fun recordVerdict(id: UUID, number: Int, decision: Decision) {
             assertTrue(inTransaction)
             item = item.copy(takes = item.takes.map { if (it.take.number == number) it.copy(decision = decision) else it })
@@ -146,9 +185,11 @@ class ReviewsTest {
 
         override fun recent() = emptyList<RecentVerdict>()
         override fun counts() = emptyMap<ReviewResult, Long>()
-        override fun list(filter: ItemFilter) = listOf(item)
-        override fun page(filter: ItemFilter, page: PageRequest) = ItemPage(listOf(item), 1, page)
-        override fun contributors(query: String?) = emptyList<Contributor>()
+        override fun list(filter: ItemFilter, assignedSpecialist: UUID?) =
+            listOf(item).filter { assignedSpecialist == null || assignedSpecialist == assigned }
+        override fun page(filter: ItemFilter, page: PageRequest, assignedSpecialist: UUID?) =
+            list(filter, assignedSpecialist).let { ItemPage(it, it.size.toLong(), page) }
+        override fun contributors(query: String?, assignedSpecialist: UUID?) = emptyList<Contributor>()
         override fun goalProgress(specialist: UUID, from: Instant, to: Instant): Map<ContributionKind, GoalProgress> {
             bounds = from to to
             return mapOf(ContributionKind.WORD to GoalProgress(0, 5), ContributionKind.PHRASE to GoalProgress(0, 3))

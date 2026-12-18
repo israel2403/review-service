@@ -27,31 +27,33 @@ class JdbcTransactions(private val template: TransactionTemplate) : Transactions
 }
 
 class JdbcReviews(private val db: JdbcClient) : ReviewRepository {
-    override fun contributors(query: String?): List<Contributor> {
+    override fun contributors(query: String?, assignedSpecialist: UUID?): List<Contributor> {
         val countColumns = ReviewResult.entries.joinToString(", ") {
             "count(*) FILTER (WHERE $RESULT = '${it.name}') AS ${it.name.lowercase()}"
         }
         val search = if (query == null) "" else " AND ${matchesText("u.name")}"
+        val assignment = if (assignedSpecialist == null) "" else " AND $ASSIGNED"
         val sql = db.sql("""
             SELECT u.id, u.name, array_agg(DISTINCT c.variant_code ORDER BY c.variant_code) AS variants,
                    max(GREATEST(c.created_at, c.submitted_at, (
                        SELECT max(t.uploaded_at) FROM review_service.takes t WHERE t.contribution_id = c.id
                    ))) AS activity,
                    $countColumns
-            $RECORDS WHERE $VISIBLE $search
+            $RECORDS WHERE $VISIBLE $search $assignment
             GROUP BY u.id, u.name
             ORDER BY count(*) FILTER (WHERE $RESULT IN ('PENDING', 'IN_REVIEW')) DESC,
                      ${fold("u.name")} NULLS LAST, u.id
         """)
         if (query != null) sql.param("query", query)
+        if (assignedSpecialist != null) sql.param("assignedSpecialist", assignedSpecialist)
         return sql.query { row, _ ->
             Contributor(row.uuid("id"), row.getString("name"), row.strings("variants"),
                 ReviewResult.entries.associateWith { row.getLong(it.name.lowercase()) }, row.instant("activity"))
         }.list()
     }
 
-    override fun list(filter: ItemFilter): List<ReviewItem> {
-        val (where, parameters) = filter.where()
+    override fun list(filter: ItemFilter, assignedSpecialist: UUID?): List<ReviewItem> {
+        val (where, parameters) = filter.where(assignedSpecialist)
         val items = db.sql("""
             $ITEM_COLUMNS $RECORDS WHERE $where
             ORDER BY ${filter.order()} LIMIT 500
@@ -59,8 +61,8 @@ class JdbcReviews(private val db: JdbcClient) : ReviewRepository {
         return withTakes(items)
     }
 
-    override fun page(filter: ItemFilter, page: PageRequest): ItemPage {
-        val (where, parameters) = filter.where()
+    override fun page(filter: ItemFilter, page: PageRequest, assignedSpecialist: UUID?): ItemPage {
+        val (where, parameters) = filter.where(assignedSpecialist)
         val total = db.sql("SELECT count(*) $RECORDS WHERE $where")
             .params(parameters).query(Long::class.java).single()
         val items = if (page.offset >= total) emptyList() else db.sql("""
@@ -71,10 +73,11 @@ class JdbcReviews(private val db: JdbcClient) : ReviewRepository {
         return ItemPage(withTakes(items), total, page)
     }
 
-    private fun ItemFilter.where(): Pair<String, Map<String, Any>> {
+    private fun ItemFilter.where(assignedSpecialist: UUID?): Pair<String, Map<String, Any>> {
         val parameters = linkedMapOf<String, Any>()
         val clauses = buildList<String> {
             add(VISIBLE)
+            assignedSpecialist?.let { add(ASSIGNED); parameters["assignedSpecialist"] = it }
             contributor?.let { add("c.contributor_id = :owner"); parameters["owner"] = it }
             category?.let { add("c.category_code = :category"); parameters["category"] = it }
             kind?.let { add("c.kind = :kind"); parameters["kind"] = it.name }
@@ -122,6 +125,16 @@ class JdbcReviews(private val db: JdbcClient) : ReviewRepository {
             .query { row, _ -> row.uuid("contribution_id") to row.reviewedTake() }.list()
             .groupBy({ it.first }, { it.second })
         return items.map { it.copy(takes = takes[it.contribution.id].orEmpty()) }
+    }
+
+    override fun assignedTo(contributor: UUID, specialist: UUID, lock: Boolean): Boolean {
+        // Hold the assignment row until a review mutation and its outbox commit together.
+        val locking = if (lock) " FOR SHARE" else ""
+        return db.sql("""
+            SELECT contributor_id FROM review_service.assignments
+            WHERE contributor_id = :contributor AND specialist_id = :specialist
+        """ + locking).param("contributor", contributor).param("specialist", specialist)
+            .query(UUID::class.java).optional().isPresent
     }
 
     override fun recordVerdict(id: UUID, number: Int, decision: Decision) {
@@ -228,6 +241,8 @@ class JdbcReviews(private val db: JdbcClient) : ReviewRepository {
     }
 
     private companion object {
+        const val ASSIGNED = """EXISTS (SELECT 1 FROM review_service.assignments a
+            WHERE a.contributor_id = c.contributor_id AND a.specialist_id = :assignedSpecialist)"""
         const val VISIBLE = "c.sent_state <> 'DELETED'"
         const val RESULT = "COALESCE(r.result, CASE WHEN c.sent_state = 'SENT' THEN 'PENDING' ELSE 'NOT_SENT' END)"
         const val RECORDS = """

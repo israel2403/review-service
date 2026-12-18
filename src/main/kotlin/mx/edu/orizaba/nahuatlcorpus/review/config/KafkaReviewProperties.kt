@@ -9,6 +9,7 @@ class KafkaReviewProperties(
     val password: String,
     val caPath: String,
     val topic: String = "recording.contributions",
+    val assignmentsTopic: String = "admin.assignments",
     val retryMs: Long = 2_000,
     val publishTopic: String = "review.verdicts",
     val batchSize: Int = 100,

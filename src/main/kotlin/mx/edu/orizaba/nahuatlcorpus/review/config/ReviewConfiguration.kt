@@ -5,6 +5,7 @@ import java.time.ZoneId
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import mx.edu.orizaba.nahuatlcorpus.review.adapters.HttpFeedClient
+import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcAssignments
 import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcFeedProjection
 import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcReviews
 import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcTransactions
@@ -28,6 +29,7 @@ class ReviewConfiguration {
     @Bean fun verdictOutbox(db: JdbcClient) = JdbcVerdictOutbox(db)
     @Bean fun clock(): Clock = Clock.systemUTC()
     @Bean fun reviewsRepository(db: JdbcClient): ReviewRepository = JdbcReviews(db)
+    @Bean fun assignments(db: JdbcClient): AssignmentProjection = JdbcAssignments(db)
     @Bean fun projection(db: JdbcClient): FeedProjection = JdbcFeedProjection(db)
     @Bean fun transactions(manager: PlatformTransactionManager): Transactions = JdbcTransactions(TransactionTemplate(manager))
 
@@ -35,7 +37,8 @@ class ReviewConfiguration {
     fun reviews(
         repository: ReviewRepository, tx: Transactions, clock: Clock,
         @Value("\${review.time-zone}") zone: String, outbox: VerdictOutbox,
-    ) = Reviews(repository, tx, clock, ZoneId.of(zone), outbox)
+        @Value("\${review.assignments.enforced:false}") assignmentsEnforced: Boolean,
+    ) = Reviews(repository, tx, clock, ZoneId.of(zone), outbox, assignmentsEnforced)
 }
 
 @Configuration(proxyBeanMethods = false)

@@ -3,6 +3,7 @@ package mx.edu.orizaba.nahuatlcorpus.review.adapters
 import java.time.Duration
 import java.util.UUID
 import kotlinx.serialization.json.Json
+import mx.edu.orizaba.nahuatlcorpus.review.application.AssignmentEvents
 import mx.edu.orizaba.nahuatlcorpus.review.application.ContributionEvent
 import mx.edu.orizaba.nahuatlcorpus.review.application.ContributionEvents
 import mx.edu.orizaba.nahuatlcorpus.review.ports.Transactions
@@ -19,11 +20,13 @@ class KafkaContributionConsumer(
     private val events: ContributionEvents,
     private val transactions: Transactions,
     private val retryMs: Long,
+    private val assignmentsTopic: String,
+    private val assignments: AssignmentEvents,
 ) : AutoCloseable {
     private val retryAt = mutableMapOf<TopicPartition, Long>()
 
     init {
-        consumer.subscribe(listOf(topic), object : ConsumerRebalanceListener {
+        consumer.subscribe(listOf(topic, assignmentsTopic), object : ConsumerRebalanceListener {
             override fun onPartitionsRevoked(partitions: Collection<TopicPartition>) {
                 retryAt.keys.removeAll(partitions.toSet())
             }
@@ -42,7 +45,7 @@ class KafkaContributionConsumer(
             }
             for (record in consumer.poll(Duration.ofMillis(500))) process(record)
         } catch (_: Exception) {
-            log.warn("Kafka contribution poll failed")
+            log.warn("Kafka review poll failed")
         }
     }
 
@@ -56,12 +59,15 @@ class KafkaContributionConsumer(
         try {
             val decoded = json.decodeFromString<ContributionEvent>(record.value())
             event = decoded
-            transactions.run { events.apply(decoded) }
+            transactions.run {
+                if (record.topic() == assignmentsTopic) assignments.apply(record.key(), decoded)
+                else events.apply(decoded)
+            }
             consumer.commitSync(mapOf(partition to OffsetAndMetadata(record.offset() + 1)), Duration.ofSeconds(5))
         } catch (_: Exception) {
             val id = (event?.eventId ?: header(record, "eventId"))?.let { runCatching { UUID.fromString(it) }.getOrNull() }
             val type = (event?.type ?: header(record, "type"))?.takeIf { eventType.matches(it) }
-            log.warn("Kafka contribution failed: eventId={} type={} partition={} offset={}",
+            log.warn("Kafka review event failed: eventId={} type={} partition={} offset={}",
                 id, type, record.partition(), record.offset())
             if (partition in consumer.assignment()) {
                 consumer.seek(partition, record.offset())

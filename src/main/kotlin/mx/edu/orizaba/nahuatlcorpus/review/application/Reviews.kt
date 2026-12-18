@@ -28,23 +28,32 @@ class Reviews(
     private val clock: Clock,
     private val zone: ZoneId,
     private val outbox: VerdictOutbox,
+    private val assignmentsEnforced: Boolean = false,
 ) {
-    fun contributors(query: String?) = repo.contributors(query)
-    fun list(filter: ItemFilter) = transactions.read { repo.list(filter) }
-    fun page(filter: ItemFilter, page: PageRequest) = transactions.read { repo.page(filter, page) }
-    fun detail(id: UUID): ReviewOutcome<ReviewItem> = transactions.read {
-        repo.find(id)?.let { Outcome.Success(it) } ?: failure(ErrorCode.RESOURCE_NOT_FOUND)
+    private fun scope(specialist: UUID): UUID? = specialist.takeIf { assignmentsEnforced }
+
+    fun contributors(query: String?, specialist: UUID) = repo.contributors(query, scope(specialist))
+    fun list(filter: ItemFilter, specialist: UUID) = transactions.read { repo.list(filter, scope(specialist)) }
+    fun page(filter: ItemFilter, page: PageRequest, specialist: UUID) =
+        transactions.read { repo.page(filter, page, scope(specialist)) }
+    fun detail(id: UUID, specialist: UUID): ReviewOutcome<ReviewItem> = transactions.read {
+        val item = repo.find(id) ?: return@read failure(ErrorCode.RESOURCE_NOT_FOUND)
+        if (assignmentsEnforced && !repo.assignedTo(item.contribution.contributorId, specialist)) {
+            return@read assignmentForbidden()
+        }
+        Outcome.Success(item)
     }
 
     fun verdict(
         id: UUID, number: Int, specialist: Specialist, version: Int,
         verdict: Verdict, category: ReasonCategory?, reason: String?,
     ): ReviewOutcome<ReviewItem> {
-        if (verdict == Verdict.INCORRECT && category == null) {
-            return failure(ErrorCode.REQUIRED_FIELD, "/data/attributes/reasonCategory")
+        val invalid = when {
+            verdict == Verdict.INCORRECT && category == null -> failure(ErrorCode.REQUIRED_FIELD, "/data/attributes/reasonCategory")
+            reason.lengthExceeded() -> failure(ErrorCode.INVALID_VALUE, "/data/attributes/reason")
+            else -> null
         }
-        if (reason.lengthExceeded()) return failure(ErrorCode.INVALID_VALUE, "/data/attributes/reason")
-        return mutate(id, number, specialist, version) { contribution, take, now ->
+        return mutate(id, number, specialist, version, invalid) { contribution, take, now ->
             if (take.decision != null) return@mutate failure(ErrorCode.TAKE_ALREADY_REVIEWED)
             val incorrect = verdict == Verdict.INCORRECT
             val decision = Decision(verdict, category.takeIf { incorrect },
@@ -66,9 +75,12 @@ class Reviews(
         id: UUID, number: Int, specialist: Specialist, version: Int, checks: List<CorrectionCheck>, observations: String?,
     ): ReviewOutcome<ReviewItem> {
         val notes = observations?.trim()?.takeIf { it.isNotEmpty() }
-        if (observations.lengthExceeded()) return failure(ErrorCode.INVALID_VALUE, "/data/attributes/observations")
-        if (checks.isEmpty() && notes == null) return failure(ErrorCode.REQUIRED_FIELD, "/data/attributes")
-        return mutate(id, number, specialist, version) { contribution, take, now ->
+        val invalid = when {
+            observations.lengthExceeded() -> failure(ErrorCode.INVALID_VALUE, "/data/attributes/observations")
+            checks.isEmpty() && notes == null -> failure(ErrorCode.REQUIRED_FIELD, "/data/attributes")
+            else -> null
+        }
+        return mutate(id, number, specialist, version, invalid) { contribution, take, now ->
             if (take.decision?.verdict != Verdict.INCORRECT || take.correction != null) {
                 return@mutate failure(ErrorCode.CORRECTION_NEEDS_INCORRECT_TAKE)
             }
@@ -89,39 +101,48 @@ class Reviews(
 
     private fun mutate(
         id: UUID, number: Int, specialist: Specialist, version: Int,
+        invalid: Outcome.Failure<List<Problem>>?,
         change: (Contribution, ReviewedTake, Instant) -> ReviewOutcome<ReviewedTake>,
-    ): ReviewOutcome<ReviewItem> = transactions.run {
-        val item = repo.find(id, lock = true) ?: return@run failure(ErrorCode.RESOURCE_NOT_FOUND)
-        val take = item.takes.firstOrNull { it.take.number == number } ?: return@run failure(ErrorCode.RESOURCE_NOT_FOUND)
-        if (item.contribution.contributorId == specialist.id) return@run failure(ErrorCode.SELF_REVIEW_FORBIDDEN)
-        if (item.contribution.sentState == SentState.NOT_SENT) return@run failure(ErrorCode.CONTRIBUTION_NOT_SENT)
-        if (item.contribution.version != version) return@run failure(ErrorCode.VERSION_CONFLICT, "/meta/version")
-
-        val now = clock.instant().truncatedTo(ChronoUnit.MICROS)
-        val updated = when (val result = change(item.contribution, take, now)) {
-            is Outcome.Success -> result.value
-            is Outcome.Failure -> return@run result
-        }
-        val takes = item.takes.map { if (it.take.number == number) updated else it }
-        val summary = Summary.calculate(item.contribution.sentState, takes, item.summary).let {
-            if (it.reviewedTakes == REQUIRED_TAKES && it.completedAt == null) {
-                it.copy(completedAt = now, completedBy = specialist.id)
-            } else it
-        }
-        repo.updateSummary(id, summary)
-        // A correction can appear in the API before all takes have verdicts.
-        // Close once all are decided, and emit again only for a changed final result.
-        if (summary.reviewedTakes == REQUIRED_TAKES &&
-            (item.summary.completedAt == null || summary.result != item.summary.result)
-        ) {
-            append(item.contribution, "ReviewClosed", now) {
-                put("result", summary.result.name)
-                put("correctTakes", summary.correctTakes)
-                put("incorrectTakes", summary.reviewedTakes - summary.correctTakes)
-                put("closedAt", now.toString())
+    ): ReviewOutcome<ReviewItem> {
+        // Keep legacy validation precedence when enforcement is disabled.
+        if (!assignmentsEnforced && invalid != null) return invalid
+        return transactions.run {
+            val item = repo.find(id, lock = true) ?: return@run failure(ErrorCode.RESOURCE_NOT_FOUND)
+            if (assignmentsEnforced && !repo.assignedTo(item.contribution.contributorId, specialist.id, lock = true)) {
+                return@run assignmentForbidden()
             }
+            if (invalid != null) return@run invalid
+            val take = item.takes.firstOrNull { it.take.number == number } ?: return@run failure(ErrorCode.RESOURCE_NOT_FOUND)
+            if (item.contribution.contributorId == specialist.id) return@run failure(ErrorCode.SELF_REVIEW_FORBIDDEN)
+            if (item.contribution.sentState == SentState.NOT_SENT) return@run failure(ErrorCode.CONTRIBUTION_NOT_SENT)
+            if (item.contribution.version != version) return@run failure(ErrorCode.VERSION_CONFLICT, "/meta/version")
+
+            val now = clock.instant().truncatedTo(ChronoUnit.MICROS)
+            val updated = when (val result = change(item.contribution, take, now)) {
+                is Outcome.Success -> result.value
+                is Outcome.Failure -> return@run result
+            }
+            val takes = item.takes.map { if (it.take.number == number) updated else it }
+            val summary = Summary.calculate(item.contribution.sentState, takes, item.summary).let {
+                if (it.reviewedTakes == REQUIRED_TAKES && it.completedAt == null) {
+                    it.copy(completedAt = now, completedBy = specialist.id)
+                } else it
+            }
+            repo.updateSummary(id, summary)
+            // A correction can appear in the API before all takes have verdicts.
+            // Close once all are decided, and emit again only for a changed final result.
+            if (summary.reviewedTakes == REQUIRED_TAKES &&
+                (item.summary.completedAt == null || summary.result != item.summary.result)
+            ) {
+                append(item.contribution, "ReviewClosed", now) {
+                    put("result", summary.result.name)
+                    put("correctTakes", summary.correctTakes)
+                    put("incorrectTakes", summary.reviewedTakes - summary.correctTakes)
+                    put("closedAt", now.toString())
+                }
+            }
+            Outcome.Success(ReviewItem(item.contribution.copy(version = version + 1), summary, takes))
         }
-        Outcome.Success(ReviewItem(item.contribution.copy(version = version + 1), summary, takes))
     }
 
     private fun append(contribution: Contribution, type: String, at: Instant, fields: JsonObjectBuilder.() -> Unit) {

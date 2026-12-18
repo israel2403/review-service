@@ -10,9 +10,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcAssignments
 import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcFeedProjection
 import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcTransactions
 import mx.edu.orizaba.nahuatlcorpus.review.adapters.KafkaContributionConsumer
+import mx.edu.orizaba.nahuatlcorpus.review.application.AssignmentEvents
 import mx.edu.orizaba.nahuatlcorpus.review.application.ContributionEvent
 import mx.edu.orizaba.nahuatlcorpus.review.application.ContributionEvents
 import mx.edu.orizaba.nahuatlcorpus.review.application.FeedPoller
@@ -74,7 +78,7 @@ class KafkaProjectionIT {
         projection.advance(0)
 
         val bootstrap = mapOf("bootstrap.servers" to kafka.bootstrapServers)
-        Admin.create(bootstrap).use { it.createTopics(listOf(NewTopic(topic, 1, 1.toShort()))).all().get() }
+        Admin.create(bootstrap).use { it.createTopics(listOf(NewTopic(topic, 1, 1.toShort()), NewTopic(assignmentsTopic, 3, 1.toShort()))).all().get() }
         KafkaProducer(bootstrap, StringSerializer(), StringSerializer()).use { producer ->
             for (event in page + page) {
                 val value = ContributionEvent(event.eventId, event.type, event.version, event.occurredAt, event.data)
@@ -101,7 +105,8 @@ class KafkaProjectionIT {
                 result
             }
         }
-        KafkaContributionConsumer(consumer, topic, ContributionEvents(projection), retryTx, 10).use { adapter ->
+        KafkaContributionConsumer(consumer, topic, ContributionEvents(projection), retryTx, 10,
+            assignmentsTopic, AssignmentEvents(JdbcAssignments(db))).use { adapter ->
             val deadline = Instant.now().plusSeconds(30)
             while (!rejectionObserved && Instant.now().isBefore(deadline)) adapter.poll()
             assertEquals(true, rejectionObserved)
@@ -110,6 +115,34 @@ class KafkaProjectionIT {
             val expectedOffset = page.size * 2L
             while (offset() != expectedOffset && Instant.now().isBefore(deadline)) adapter.poll()
             assertEquals(expectedOffset, offset())
+
+            val contributor = UUID.randomUUID().toString()
+            val reviewer = UUID.randomUUID().toString()
+            val assignmentPartition = TopicPartition(assignmentsTopic, 0)
+            fun assignment(version: Int, specialist: String?) = ContributionEvent(
+                UUID.randomUUID().toString(), "ContributorAssignmentChanged", 1, "2026-01-01T00:00:00Z",
+                buildJsonObject {
+                    put("contributorId", contributor)
+                    put("specialistId", specialist)
+                    put("assignmentVersion", version)
+                },
+            )
+            val latest = assignment(2, reviewer)
+            val assignmentEvents = listOf(latest, assignment(1, null), latest, assignment(3, null))
+            KafkaProducer(bootstrap, StringSerializer(), StringSerializer()).use { producer ->
+                for (event in assignmentEvents) {
+                    producer.send(ProducerRecord(assignmentsTopic, 0, contributor,
+                        Json.encodeToString(ContributionEvent.serializer(), event))).get()
+                }
+            }
+            val assignmentDeadline = Instant.now().plusSeconds(30)
+            fun assignmentOffset() = consumer.committed(setOf(assignmentPartition))[assignmentPartition]?.offset()
+            while (assignmentOffset() != assignmentEvents.size.toLong() && Instant.now().isBefore(assignmentDeadline)) adapter.poll()
+            assertEquals(assignmentEvents.size.toLong(), assignmentOffset())
+            assertEquals(1L, db.sql("""
+                SELECT count(*) FROM review_service.assignments
+                WHERE contributor_id = :id AND specialist_id IS NULL AND assignment_version = 3
+            """).param("id", UUID.fromString(contributor)).query(Long::class.javaObjectType).single())
         }
         assertEquals(0L, projection.cursor())
         assertEquals(page.size.toLong(), processed())
@@ -137,5 +170,8 @@ class KafkaProjectionIT {
         }
     }
 
-    private companion object { const val topic = "recording.contributions" }
+    private companion object {
+        const val topic = "recording.contributions"
+        const val assignmentsTopic = "admin.assignments"
+    }
 }

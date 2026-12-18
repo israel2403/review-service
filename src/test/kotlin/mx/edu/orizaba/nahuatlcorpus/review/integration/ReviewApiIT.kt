@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.*
 import kotlinx.serialization.json.*
 import mx.edu.orizaba.nahuatlcorpus.review.adapters.HttpFeedClient
+import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcAssignments
 import mx.edu.orizaba.nahuatlcorpus.review.application.FeedPoller
 import mx.edu.orizaba.nahuatlcorpus.review.observability.withRequestId
 import mx.edu.orizaba.nahuatlcorpus.review.ports.FeedEvent
@@ -130,6 +131,8 @@ class ReviewApiIT {
                 .query(Long::class.javaObjectType).single() == 0L
         ) poller.poll()
 
+        // With the flag off, even an assignment to a different specialist changes no response.
+        JdbcAssignments(jdbc).assign(contributor, UUID.randomUUID(), 1, Instant.EPOCH)
         val url = "/api/v1/review-items/$receiving"
         val takeOne = "$url/takes/1"
         val malformed = "/api/v1/review-items/bad"
