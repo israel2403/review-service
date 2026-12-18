@@ -17,7 +17,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler
 @ConditionalOnProperty(prefix = "review.kafka", name = ["publish-enabled"], havingValue = "true")
 @EnableConfigurationProperties(KafkaReviewProperties::class)
 class KafkaVerdictConfiguration {
-    // The relay may wait on broker acks while the feed or Kafka consumer continues polling.
+    // The relay may wait on broker acks while the Kafka consumer continues polling.
     @Bean
     fun taskScheduler() = ThreadPoolTaskScheduler().apply {
         setPoolSize(2)

@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcFeedProjection
+import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcContributionProjection
 import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcReviews
 import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcTransactions
 import mx.edu.orizaba.nahuatlcorpus.review.adapters.JdbcVerdictOutbox
@@ -71,7 +71,7 @@ class VerdictRelayIT {
         val owner = UUID.randomUUID()
         val specialist = Specialist(UUID.randomUUID(), null)
         val at = Instant.parse("2026-12-10T05:59:59Z")
-        val projection = JdbcFeedProjection(db)
+        val projection = JdbcContributionProjection(db)
         tx.run {
             projection.announce(Contribution(id, 7, owner, null, ContributionKind.WORD, "Atl", null,
                 TranslationState.PENDING, null, null, "naturaleza", "zongolica-ver", null, null, at), at)
@@ -95,7 +95,7 @@ class VerdictRelayIT {
         tx.run { store.append(history.last().event) }
         assertEquals(history, store.unpublished(20))
         ApplicationContextRunner().withUserConfiguration(KafkaVerdictConfiguration::class.java)
-            .withPropertyValues("review.source=kafka").run { context ->
+            .withPropertyValues("review.kafka.publish-enabled=false").run { context ->
                 assertNull(context.startupFailure)
                 assertTrue(context.getBeansOfType(VerdictRelaySchedule::class.java).isEmpty())
             }

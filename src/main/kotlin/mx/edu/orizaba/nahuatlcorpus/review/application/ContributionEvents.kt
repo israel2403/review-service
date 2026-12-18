@@ -7,7 +7,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import mx.edu.orizaba.nahuatlcorpus.review.domain.Contribution
 import mx.edu.orizaba.nahuatlcorpus.review.domain.Take
-import mx.edu.orizaba.nahuatlcorpus.review.ports.FeedProjection
+import mx.edu.orizaba.nahuatlcorpus.review.ports.ContributionProjection
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.ContributionKind
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.TakeStyle
 import mx.edu.orizaba.nahuatlcorpus.shared.domain.TranslationState
@@ -21,7 +21,7 @@ data class ContributionEvent(
     val data: JsonObject,
 )
 
-class ContributionEvents(private val projection: FeedProjection) {
+class ContributionEvents(private val projection: ContributionProjection) {
     // The caller owns the transaction for both deduplication and projection updates.
     fun apply(event: ContributionEvent) {
         if (!projection.markProcessed(UUID.fromString(event.eventId))) return

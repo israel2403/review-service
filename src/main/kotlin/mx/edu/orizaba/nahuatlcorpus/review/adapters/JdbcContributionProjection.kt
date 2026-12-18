@@ -6,19 +6,10 @@ import java.time.ZoneOffset
 import java.util.UUID
 import mx.edu.orizaba.nahuatlcorpus.review.domain.Contribution
 import mx.edu.orizaba.nahuatlcorpus.review.domain.Take
-import mx.edu.orizaba.nahuatlcorpus.review.ports.FeedProjection
+import mx.edu.orizaba.nahuatlcorpus.review.ports.ContributionProjection
 import org.springframework.jdbc.core.simple.JdbcClient
 
-class JdbcFeedProjection(private val db: JdbcClient) : FeedProjection {
-    override fun cursor(lock: Boolean): Long = db.sql(
-        "SELECT last_seq FROM review_service.feed_cursor WHERE source = 'recording'" + if (lock) " FOR UPDATE" else "",
-    ).query(Long::class.javaObjectType).single()
-
-    override fun advance(seq: Long) {
-        db.sql("UPDATE review_service.feed_cursor SET last_seq = :seq WHERE source = 'recording'")
-            .param("seq", seq).update()
-    }
-
+class JdbcContributionProjection(private val db: JdbcClient) : ContributionProjection {
     override fun markProcessed(event: UUID): Boolean = db.sql("""
         INSERT INTO review_service.processed_events(event_id) VALUES (:id) ON CONFLICT DO NOTHING
     """).param("id", event).update() == 1

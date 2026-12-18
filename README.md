@@ -1,17 +1,18 @@
 # Review service
 
-Specialist-only JSON:API for contribution review, per-take verdicts, correction requests and daily goals. A transactional PostgreSQL read model follows recording-service's internal event feed. Take audio is served by recording-service.
+Specialist-only JSON:API for contribution review, per-take verdicts, correction requests and daily goals. A transactional PostgreSQL read model follows recording-service's Kafka contribution events. Take audio is served by recording-service.
 
 Run `./gradlew test` with Docker available for the PostgreSQL Testcontainers tests. Run `./gradlew bootJar` to build `build/libs/review-service.jar`, then `docker build -t review-service:dev .` for the container image.
 
-Set `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, and `SPRING_DATASOURCE_PASSWORD` for PostgreSQL. Flyway uses the `review_service` schema. Set `RECORDING_FEED_TOKEN` to the shared token configured for recording-service. `RECORDING_FEED_URL` and `IDENTITY_JWKS_URI` default to the staging cluster services. The default poll interval is two seconds (`review.feed.poll-interval`) and the goal time zone is `America/Mexico_City` (`review.time-zone`).
+Set `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, and `SPRING_DATASOURCE_PASSWORD` for PostgreSQL. Flyway uses the `review_service` schema. Kafka is the sole event source. Set `REVIEW_KAFKA_BOOTSTRAP`, `REVIEW_KAFKA_USERNAME`, `REVIEW_KAFKA_PASSWORD`, and `REVIEW_KAFKA_CA_PATH` for the SCRAM-SHA-512/TLS consumer. The service fails to start if these settings are missing. `IDENTITY_JWKS_URI` defaults to the staging identity service. The goal time zone is `America/Mexico_City` (`review.time-zone`).
+
+The legacy `review_service.feed_cursor` table remains in place to preserve Flyway migration history; Kafka manages offsets in its consumer group.
 
 ## Verdict events
 
 Reviews write verdicts, correction requests, and result changes to
 `review_service.outbox` in the same transaction as the review. Set
-`REVIEW_KAFKA_PUBLISH_ENABLED=true` to publish to Kafka. This is independent of
-`REVIEW_SOURCE`. The publisher uses the same bootstrap servers, SCRAM
+`REVIEW_KAFKA_PUBLISH_ENABLED=true` to publish to Kafka. The publisher uses the same bootstrap servers, SCRAM
 credentials, and PEM CA as the consumer. Its defaults are
 `review.kafka.publish-topic=review.verdicts`, `review.kafka.batch-size=100`,
 and `review.kafka.publish-interval=2s`. The consumer keeps its own topic and
@@ -38,8 +39,6 @@ and use `LOG_FORMAT=` (an empty value) for plain text locally. Requests echo a
 validated or generated `X-Request-Id`. Search for the same value in the
 `request.id` log field. Request-completion messages include only the response
 status. API error identifiers and documents retain their existing format.
-Recording feed calls forward the ID of the request that started the poll.
-When a scheduled poll starts independently, it generates its own ID.
 
 When phase 3 event producers and consumers are wired for correlation, the
 producer will carry the originating ID in the Kafka record header
@@ -48,7 +47,7 @@ and clear it afterward. This phase changes HTTP correlation only.
 
 ## Contributor assignments
 
-With `REVIEW_SOURCE=kafka`, the review consumer group subscribes to both
+The review consumer group subscribes to both
 `recording.contributions` and `REVIEW_ASSIGNMENTS_TOPIC` (default
 `admin.assignments`). The compacted assignment topic carries the contributor
 UUID as key and a versioned `ContributorAssignmentChanged` event. Flyway V4

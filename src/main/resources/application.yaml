@@ -26,12 +26,7 @@ management:
 server:
   port: 8080
 review:
-  feed:
-    url: ${RECORDING_FEED_URL:http://recording-service.recording-staging.svc.cluster.local:8080}
-    token: ${RECORDING_FEED_TOKEN:}
-    poll-interval: 2s
   time-zone: America/Mexico_City
-  source: ${REVIEW_SOURCE:feed}
   assignments:
     enforced: ${REVIEW_ASSIGNMENTS_ENFORCED:false}
   kafka:

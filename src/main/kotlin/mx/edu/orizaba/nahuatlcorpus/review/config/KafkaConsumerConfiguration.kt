@@ -4,23 +4,21 @@ import mx.edu.orizaba.nahuatlcorpus.review.adapters.KafkaContributionConsumer
 import mx.edu.orizaba.nahuatlcorpus.review.application.AssignmentEvents
 import mx.edu.orizaba.nahuatlcorpus.review.application.ContributionEvents
 import mx.edu.orizaba.nahuatlcorpus.review.ports.AssignmentProjection
-import mx.edu.orizaba.nahuatlcorpus.review.ports.FeedProjection
+import mx.edu.orizaba.nahuatlcorpus.review.ports.ContributionProjection
 import mx.edu.orizaba.nahuatlcorpus.review.ports.Transactions
 import org.apache.kafka.clients.consumer.KafkaConsumer
 import org.apache.kafka.common.serialization.StringDeserializer
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.scheduling.annotation.Scheduled
 
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "review", name = ["source"], havingValue = "kafka")
 @EnableConfigurationProperties(KafkaReviewProperties::class)
 class KafkaConsumerConfiguration {
     @Bean(destroyMethod = "close")
     fun kafkaContributionConsumer(
-        properties: KafkaReviewProperties, projection: FeedProjection, assignments: AssignmentProjection, transactions: Transactions,
+        properties: KafkaReviewProperties, projection: ContributionProjection, assignments: AssignmentProjection, transactions: Transactions,
     ): KafkaContributionConsumer {
         require(properties.topic.isNotBlank() && properties.assignmentsTopic.isNotBlank() &&
             properties.topic != properties.assignmentsTopic && properties.retryMs in 1..300_000)
