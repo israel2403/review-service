@@ -32,7 +32,10 @@ review:
     poll-interval: 2s
   time-zone: America/Mexico_City
   source: ${REVIEW_SOURCE:feed}
+  assignments:
+    enforced: ${REVIEW_ASSIGNMENTS_ENFORCED:false}
   kafka:
+    assignments-topic: ${REVIEW_ASSIGNMENTS_TOPIC:admin.assignments}
     bootstrap: ${REVIEW_KAFKA_BOOTSTRAP:}
     username: ${REVIEW_KAFKA_USERNAME:}
     password: ${REVIEW_KAFKA_PASSWORD:}

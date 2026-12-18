@@ -68,7 +68,7 @@ class VerdictBackfillIT {
             // Persist reviews using the real application, capturing the payloads
             // it builds without writing them to the outbox, as before V2.
             fun reviews(time: Instant) =
-                Reviews(repository, transactions, Clock.fixed(time, ZoneOffset.UTC), ZoneOffset.UTC) { expected.add(it) }
+                Reviews(repository, transactions, Clock.fixed(time, ZoneOffset.UTC), ZoneOffset.UTC, outbox = { expected.add(it) })
 
             val closed = contribution(7)
             assertNotNull(reviews(at).verdict(closed, 1, specialist, 0,

@@ -45,3 +45,22 @@ When phase 3 event producers and consumers are wired for correlation, the
 producer will carry the originating ID in the Kafka record header
 `request-id`. The consumer will validate it, set `request.id` while processing
 and clear it afterward. This phase changes HTTP correlation only.
+
+## Contributor assignments
+
+With `REVIEW_SOURCE=kafka`, the review consumer group subscribes to both
+`recording.contributions` and `REVIEW_ASSIGNMENTS_TOPIC` (default
+`admin.assignments`). The compacted assignment topic carries the contributor
+UUID as key and a versioned `ContributorAssignmentChanged` event. Flyway V4
+creates the assignments projection. Each contributor's newer assignment
+version replaces its older version, including an explicit null specialist
+when unassigned. Replays and older versions cannot restore a stale assignment.
+
+`REVIEW_ASSIGNMENTS_ENFORCED` (property `review.assignments.enforced`) defaults
+to false so the projection can catch up before enabling enforcement. When
+true, specialist directory and review-item list queries include only the
+calling specialist's assigned contributors, before filtering and paging.
+Unknown items return 404; existing items assigned elsewhere or unassigned
+return a JSON:API 403 `FORBIDDEN` for detail, verdict and correction requests.
+Denied mutations do not change review state or append outbox events.
+The review-stats endpoint retains its existing behavior.

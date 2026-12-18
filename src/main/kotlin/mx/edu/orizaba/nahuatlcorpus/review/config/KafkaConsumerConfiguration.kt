@@ -1,7 +1,9 @@
 package mx.edu.orizaba.nahuatlcorpus.review.config
 
 import mx.edu.orizaba.nahuatlcorpus.review.adapters.KafkaContributionConsumer
+import mx.edu.orizaba.nahuatlcorpus.review.application.AssignmentEvents
 import mx.edu.orizaba.nahuatlcorpus.review.application.ContributionEvents
+import mx.edu.orizaba.nahuatlcorpus.review.ports.AssignmentProjection
 import mx.edu.orizaba.nahuatlcorpus.review.ports.FeedProjection
 import mx.edu.orizaba.nahuatlcorpus.review.ports.Transactions
 import org.apache.kafka.clients.consumer.KafkaConsumer
@@ -17,9 +19,11 @@ import org.springframework.scheduling.annotation.Scheduled
 @EnableConfigurationProperties(KafkaReviewProperties::class)
 class KafkaConsumerConfiguration {
     @Bean(destroyMethod = "close")
-    fun kafkaContributionConsumer(properties: KafkaReviewProperties, projection: FeedProjection, transactions: Transactions):
-        KafkaContributionConsumer {
-        require(properties.topic.isNotBlank() && properties.retryMs in 1..300_000)
+    fun kafkaContributionConsumer(
+        properties: KafkaReviewProperties, projection: FeedProjection, assignments: AssignmentProjection, transactions: Transactions,
+    ): KafkaContributionConsumer {
+        require(properties.topic.isNotBlank() && properties.assignmentsTopic.isNotBlank() &&
+            properties.topic != properties.assignmentsTopic && properties.retryMs in 1..300_000)
         val consumer = KafkaConsumer(
             properties.connection() + mapOf(
                 "group.id" to "review",
@@ -29,7 +33,10 @@ class KafkaConsumerConfiguration {
                 "max.poll.records" to 1,
             ), StringDeserializer(), StringDeserializer(),
         )
-        return KafkaContributionConsumer(consumer, properties.topic, ContributionEvents(projection), transactions, properties.retryMs)
+        return KafkaContributionConsumer(
+            consumer, properties.topic, ContributionEvents(projection), transactions, properties.retryMs,
+            properties.assignmentsTopic, AssignmentEvents(assignments),
+        )
     }
 
     @Bean
