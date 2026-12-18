@@ -13,7 +13,15 @@ plugins {
 
 // Local development against an unreleased nahuatl-shared:
 //   ./gradlew test -Pnahuatl.shared.local=../../../libs/nahuatl-shared
-providers.gradleProperty("nahuatl.shared.local").orNull?.let { includeBuild(it) }
+// CI builds the shared library the same way, from a pinned commit (ci/nahuatl-shared.ref).
+providers.gradleProperty("nahuatl.shared.local").orNull?.let { path ->
+    includeBuild(path) {
+        // The shared build's root project and its library module carry the same coordinates.
+        dependencySubstitution {
+            substitute(module("mx.edu.orizaba.nahuatlcorpus:nahuatl-shared")).using(project(":nahuatl-shared"))
+        }
+    }
+}
 
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)

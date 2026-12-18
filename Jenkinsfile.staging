@@ -1,0 +1,101 @@
+// Promotes a verified review-service image (by digest) to the review-staging namespace in K3s.
+pipeline {
+    agent { label 'nahuatl-staging-deploy' }
+    options {
+        skipDefaultCheckout(true)
+        disableConcurrentBuilds()
+        timeout(time: 15, unit: 'MINUTES')
+        timestamps()
+    }
+    parameters {
+        string(name: 'CI_BUILD', defaultValue: '', description: 'Successful review-service-ci/main build number')
+        string(name: 'GIT_COMMIT', defaultValue: '', description: 'Full SHA of main')
+    }
+    environment {
+        APP = 'review-service'
+        NAMESPACE = 'review-staging'
+        CI_API = 'http://jenkins-controller:8080/job/review-service-ci/job/main'
+        SOURCE_REPO = 'https://github.com/israel2403/review-service.git'
+    }
+    stages {
+        stage('Verify build provenance') {
+            steps {
+                deleteDir()
+                withCredentials([usernamePassword(credentialsId: 'staging-ci-reader',
+                        usernameVariable: 'CI_USER', passwordVariable: 'CI_TOKEN')]) {
+                    sh '''#!/bin/sh
+set -eu
+printf '%s\n' "$CI_BUILD" | grep -Eq '^[1-9][0-9]*$'
+printf '%s\n' "$GIT_COMMIT" | grep -Eq '^[0-9a-f]{40}$'
+main_tip=$(git ls-remote --exit-code "$SOURCE_REPO" refs/heads/main | cut -f1)
+test "$main_tip" = "$GIT_COMMIT"
+
+# The CI build starts this job from its own post step, so wait for it to finish.
+build_url="$CI_API/$CI_BUILD"
+attempt=1
+while :; do
+    curl -fsS --max-time 20 --user "$CI_USER:$CI_TOKEN" "$build_url/api/json" -o build.json
+    [ "$(jq -r .building build.json)" = false ] && break
+    [ "$attempt" -lt 60 ] || { echo 'CI build did not finish' >&2; exit 1; }
+    attempt=$((attempt + 1)); sleep 5
+done
+jq -e --argjson number "$CI_BUILD" '.number == $number and .result == "SUCCESS"' build.json >/dev/null
+for artifact in published-image.txt published-digests.json; do
+    curl -fsS --max-time 20 --user "$CI_USER:$CI_TOKEN" \
+      "$build_url/artifact/build/ci-reports/$artifact" -o "$artifact"
+done
+test "$(cat published-image.txt)" = "israelhf24/$APP:sha-$GIT_COMMIT-build-$CI_BUILD"
+jq -er --arg app "$APP" '
+    [.[] | select(test("^(docker.io/)?israelhf24/" + $app + "@sha256:[a-f0-9]{64}$"))]
+    | if length == 1 then .[0] else error("expected one image digest") end
+' published-digests.json > verified-image.txt
+printf '%s\n' "$GIT_COMMIT" > promoted-commit.txt
+'''
+                }
+            }
+        }
+        stage('Roll out') {
+            steps {
+                withCredentials([file(credentialsId: 'staging-kubeconfig', variable: 'KUBECONFIG')]) {
+                    sh '''#!/bin/sh
+set -eu
+kubectl -n "$NAMESPACE" get deployment "$APP" \
+  -o jsonpath="{.spec.template.spec.containers[?(@.name=='$APP')].image}" > previous-image.txt
+test -s previous-image.txt
+'''
+                    script { env.STAGING_ROLLBACK_REQUIRED = 'true' }
+                    sh '''#!/bin/sh
+set -eu
+image=$(cat verified-image.txt)
+kubectl -n "$NAMESPACE" set image "deployment/$APP" "$APP=$image"
+# Readiness probes gate the rollout: it only completes when the new pod answers.
+kubectl -n "$NAMESPACE" rollout status "deployment/$APP" --timeout=5m
+kubectl -n "$NAMESPACE" get deployment "$APP" -o json |
+  jq -e '.status.availableReplicas == .spec.replicas and .status.updatedReplicas == .spec.replicas' >/dev/null
+'''
+                }
+            }
+        }
+    }
+    post {
+        failure {
+            script {
+                if (env.STAGING_ROLLBACK_REQUIRED == 'true') {
+                    withCredentials([file(credentialsId: 'staging-kubeconfig', variable: 'KUBECONFIG')]) {
+                        sh '''#!/bin/sh
+set -eu
+previous_image=$(cat previous-image.txt)
+test -n "$previous_image"
+kubectl -n "$NAMESPACE" set image "deployment/$APP" "$APP=$previous_image"
+kubectl -n "$NAMESPACE" rollout status "deployment/$APP" --timeout=5m
+'''
+                    }
+                }
+            }
+        }
+        always {
+            archiveArtifacts allowEmptyArchive: true, fingerprint: true,
+                artifacts: 'verified-image.txt,previous-image.txt,promoted-commit.txt'
+        }
+    }
+}

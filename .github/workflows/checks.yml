@@ -1,0 +1,32 @@
+name: Checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    name: Test and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Shared library at the pinned commit
+        run: |
+          ref=$(cat ci/nahuatl-shared.ref)
+          git init -q "$RUNNER_TEMP/nahuatl-shared"
+          git -C "$RUNNER_TEMP/nahuatl-shared" fetch -q --depth 1 https://github.com/israel2403/nahuatl-shared.git "$ref"
+          git -C "$RUNNER_TEMP/nahuatl-shared" checkout -q FETCH_HEAD
+      # Unit and integration tests (Testcontainers), then the boot jar.
+      - run: ./gradlew --console=plain -Pnahuatl.shared.local="$RUNNER_TEMP/nahuatl-shared" build
