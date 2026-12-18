@@ -10,3 +10,5 @@ CLAUDE.md
 AGENTS.md
 docs/tasks/
 docs/PLAN-*.md
+.ci-tools/
+ci-image.tar
